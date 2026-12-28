@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=RustCAD
+Name[zh_CN]=RustCAD
+Comment=Lightweight 2D CAD desktop application
+Comment[zh_CN]=轻量二维 CAD 桌面应用
+Exec=rustcad %F
+Icon=rustcad
+Terminal=false
+Categories=Graphics;Engineering;

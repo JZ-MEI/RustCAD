@@ -1,0 +1,26 @@
+//! cad-io：原生工程格式（zip 容器 + `manifest.json` + postcard 二进制几何）与格式迁移框架。
+//!
+//! 约束见根目录 `ARCHITECTURE.md`：`serde_json` 仅用于 manifest / 元数据，
+//! 几何数据以二进制存放在 `geometry.bin`；格式带版本号并支持逐级迁移。
+//!
+//! DXF 导入导出将在 0.7.0 加入本 crate。
+
+mod dxf_io;
+mod error;
+mod manifest;
+mod migration;
+mod native;
+
+pub use dxf_io::{
+    DxfExport, DxfHandleMap, DxfImport, aci_to_rgb, export_dxf_file, export_dxf_string,
+    import_dxf_bytes, import_dxf_file, import_dxf_str, rgb_to_aci,
+};
+pub use error::IoError;
+pub use manifest::{
+    APP_NAME, AppInfo, CURRENT_FORMAT_VERSION, DocumentManifest, GEOMETRY_ENCODING, GEOMETRY_ENTRY,
+    GeometryInfo, GeometryPayload, MANIFEST_ENTRY, Manifest,
+};
+pub use migration::{MigrationFn, RawProject, default_migrations, migrate};
+pub use native::{
+    load_from_bytes, load_from_file, load_from_reader, save_to_bytes, save_to_file, save_to_writer,
+};

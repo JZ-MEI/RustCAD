@@ -1,0 +1,24 @@
+[package]
+name = "cad-app"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# 允许依赖：cad-core、cad-io、cad-render、eframe（禁止直接依赖 winit、tokio）
+[dependencies]
+cad-core = { path = "../cad-core" }
+cad-io = { path = "../cad-io" }
+cad-render = { path = "../cad-render" }
+eframe.workspace = true
+image.workspace = true
+rfd.workspace = true
+serde_json.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uuid.workspace = true
+ureq.workspace = true
+ttf-parser.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true

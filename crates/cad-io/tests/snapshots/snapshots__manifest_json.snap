@@ -1,0 +1,115 @@
+---
+source: crates/cad-io/tests/snapshots.rs
+expression: manifest
+---
+{
+  "format_version": 8,
+  "app": {
+    "name": "RustCAD",
+    "version": "0.8.0"
+  },
+  "document": {
+    "default_layer": "<uuid>",
+    "layers": [
+      {
+        "id": "<uuid>",
+        "name": "0",
+        "color": {
+          "r": 255,
+          "g": 255,
+          "b": 255
+        },
+        "linetype": "Continuous",
+        "lineweight": 0.5,
+        "transparency": 0.0,
+        "visible": true,
+        "locked": false
+      },
+      {
+        "id": "<uuid>",
+        "name": "Walls",
+        "color": {
+          "r": 200,
+          "g": 100,
+          "b": 50
+        },
+        "linetype": "DashDot",
+        "lineweight": 1.0,
+        "transparency": 0.0,
+        "visible": true,
+        "locked": true
+      },
+      {
+        "id": "<uuid>",
+        "name": "Hidden",
+        "color": {
+          "r": 1,
+          "g": 2,
+          "b": 3
+        },
+        "linetype": "Continuous",
+        "lineweight": 0.5,
+        "transparency": 0.0,
+        "visible": false,
+        "locked": false
+      }
+    ],
+    "entity_styles": [
+      {
+        "id": "<uuid>",
+        "color": {
+          "r": 30,
+          "g": 200,
+          "b": 220
+        },
+        "linetype": "Dashed",
+        "lineweight": 1.4
+      }
+    ],
+    "units": {
+      "unit": "millimeter",
+      "decimals": 3
+    },
+    "named_views": [],
+    "layer_states": [],
+    "markups": [],
+    "text_styles": [
+      {
+        "name": "Standard",
+        "height": 0.0,
+        "width_factor": 1.0,
+        "oblique_angle": 0.0
+      }
+    ],
+    "current_text_style": "Standard",
+    "leader_styles": [
+      {
+        "name": "Standard",
+        "arrow_size": 0.0,
+        "text_height": 0.0
+      }
+    ],
+    "current_leader_style": "Standard",
+    "table_styles": [
+      {
+        "name": "Standard",
+        "row_height": 8.0,
+        "col_width": 30.0,
+        "text_height": 3.5
+      }
+    ],
+    "current_table_style": "Standard",
+    "layouts": [],
+    "current_layout": "",
+    "sheets": [],
+    "sheet_set_title": "图纸集",
+    "xrefs": [],
+    "constraints": [],
+    "parameters": []
+  },
+  "geometry": {
+    "file": "geometry.bin",
+    "encoding": "postcard",
+    "count": 4
+  }
+}

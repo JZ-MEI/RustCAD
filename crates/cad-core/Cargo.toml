@@ -1,0 +1,22 @@
+[package]
+name = "cad-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+# 依赖白名单见 ARCHITECTURE.md 第 3 节：
+# std / serde / nalgebra / uuid / slotmap / thiserror / tracing / rstar / robust / proptest(dev)
+# 禁止出现 egui / wgpu / tokio / rmcp / zip / dxf
+[dependencies]
+nalgebra.workspace = true
+robust.workspace = true
+rstar.workspace = true
+serde.workspace = true
+slotmap.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true

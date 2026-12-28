@@ -1,0 +1,58 @@
+//! cad-mcp：独立 MCP Server 二进制（rmcp + tokio，Streamable HTTP 传输）。
+//! 约束见根目录 `ARCHITECTURE.md`。
+
+mod auth;
+mod bridge;
+mod config;
+mod server;
+mod tools;
+
+fn init_tracing() {
+    use std::io::IsTerminal;
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env()
+        .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("warn,cad_mcp=info"));
+    let _ = tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(filter)
+        .with_target(false)
+        // 输出被重定向到日志文件时不写 ANSI 颜色码，方便 GUI 展示失败原因
+        .with_ansi(std::io::stderr().is_terminal())
+        .try_init();
+}
+
+fn main() -> anyhow::Result<()> {
+    let options = match config::parse_args(std::env::args().skip(1)) {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("错误：{error}");
+            std::process::exit(2);
+        }
+    };
+    if options.help {
+        print!("{}", config::usage());
+        return Ok(());
+    }
+    if options.version {
+        println!("cad-mcp {}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+
+    init_tracing();
+    let settings_path = config::settings_path();
+    let resolved = match config::resolve_config(
+        &options,
+        &|key| std::env::var(key).ok(),
+        settings_path.as_deref(),
+    ) {
+        Ok(config) => config,
+        Err(error) => {
+            eprintln!("配置错误：{error}");
+            std::process::exit(2);
+        }
+    };
+
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()?;
+    runtime.block_on(server::run_http(resolved))
+}
