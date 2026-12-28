@@ -148,3 +148,8 @@ Linux 发布注意：
 ## 第三方资源
 
 界面图标来自 Tabler Icons（MIT）与 Lucide（ISC），许可文件位于 `crates/cad-app/assets/icons/`。
+
+## 许可证
+
+本项目基于 [Apache License 2.0](LICENSE) 开源发布。第三方图标资源的使用许可见 `crates/cad-app/assets/icons/`。
+

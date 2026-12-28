@@ -147,3 +147,7 @@ Tests cover geometry properties, transactions/undo, native project round-trips a
 ## Third-Party Assets
 
 UI icons come from Tabler Icons (MIT) and Lucide (ISC); license files are located in `crates/cad-app/assets/icons/`.
+
+## License
+
+This project is licensed under the [Apache License, Version 2.0](LICENSE). Third-party icon assets are covered by their own licenses under `crates/cad-app/assets/icons/`.

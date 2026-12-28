@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 # 允许依赖：cad-core、eframe::wgpu（重导出，禁止单独声明 wgpu 版本）、later: lyon / cosmic-text / glyphon
 [dependencies]

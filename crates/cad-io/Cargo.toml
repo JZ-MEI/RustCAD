@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 # 允许依赖：cad-core、serde、serde_json、zip、postcard（原生格式二进制几何）、tracing、thiserror、uuid、dxf（0.7.0 引入）
 [dependencies]

@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
+license.workspace = true
 
 # 依赖白名单见 ARCHITECTURE.md 第 3 节：
 # std / serde / nalgebra / uuid / slotmap / thiserror / tracing / rstar / robust / proptest(dev)
