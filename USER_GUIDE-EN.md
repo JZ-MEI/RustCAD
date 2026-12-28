@@ -1,0 +1,235 @@
+# RustCAD User Guide
+
+This guide is for users who use RustCAD for drafting, plotting, and AI/MCP workflows. For developer documentation, see [README-EN.md](README-EN.md).
+
+中文版：[USER_GUIDE.md](USER_GUIDE.md).
+
+## Feature Overview
+
+- **Drawing & editing**: line, polyline, rectangle, circle, arc, ellipse, point, text, spline, block reference, image reference, hatch, table; move/copy/rotate/scale/mirror/offset/trim/extend/break/stretch/fillet/chamfer/array/explode/match properties/delete/undo-redo
+- **Selection & aids**: pick/box select/select all, grip editing, object snap, grid snap, ortho, polar tracking, dynamic input, command history
+- **Layers & properties**: left Layers panel (color/linetype/lineweight/transparency/visibility/lock), right Properties panel (geometry/style/multi-line text/table cell editing), text/dimension/leader/table style managers, parameters/constraint solving
+- **Annotations**: linear/aligned/angular/radial/diameter/arc-length/ordinate/continue dimensions, leader, revision cloud, hatch, table
+- **Files & data**: native `.rcad` format, DXF import (block definitions/INSERT/attributes/MTEXT, etc.) and R12 export, recent files, multi-document tabs, autosave and recovery, close/exit confirmations
+- **Printing & output**: print preview, native Windows system printing (printer/copies), Linux CUPS printing, PDF export (Chinese text to outlines, embedded images), PNG export
+- **UI & interaction**: multi-tab Ribbon, resizable left/right side panels, dark/light themes with multiple canvas presets, type-anywhere command entry, right-click menu, F2 command history, Space/Enter repeat last command, full shortcut set
+- **AI assistant**: OpenAI-compatible Chat Completions + tool calls, streaming output, multiple model profiles and query, confirmation for sensitive actions, stop/unread indicators
+- **MCP service**: GUI automatically starts/stops `cad-mcp`, Streamable HTTP + Bearer Token, real-time operations on the current canvas, 30 tools, port/token settings, conflict prompt and client config copy
+- **System resource monitor**: dedicated right-side panel showing system and current-process CPU, memory, disk, handles, and uptime
+- **Platforms**: Windows (installer/portable); Linux (tar.gz/deb/rpm, compatible with Debian 12+/Ubuntu 22.04+ and Rocky/RHEL 9 baselines; GUI runs on WSLg)
+- **Current limitations**: DXF import does not yet support HATCH, DIMENSION, etc. (listed in warnings); block attribute editing, associative dimensions, text style font-family/width/oblique rendering, HATCH pattern libraries/island detection, and layout/paper-space multi-page printing are not yet complete; AppImage is optional and not produced by default.
+
+## 1. Installation & Startup
+
+### Windows
+- Run `RustCAD-0.8.0-win64-setup.exe` and follow the wizard;
+- Or extract `RustCAD-0.8.0-win64-portable.zip` and double-click `RustCAD.exe`;
+- System fonts are used on first launch; the MCP service is disabled by default and can be enabled in Settings.
+
+### Linux
+- Debian/Ubuntu: `sudo apt install ./RustCAD-0.8.0-linux-amd64.deb`, then run `rustcad`; requires glibc ≥ 2.34 (Debian 12+ / Ubuntu 22.04+).
+- Fedora/RHEL/Rocky: `sudo dnf install ./RustCAD-0.8.0-linux-x86_64.rpm`, then run `rustcad`.
+- Portable tarball: extract `RustCAD-0.8.0-linux-x86_64.tar.gz` and run `./RustCAD` inside the directory (`cad-mcp` must be in the same directory).
+- Linux printing requires CUPS with the `lp` command; installing `fonts-noto-cjk` is recommended for Chinese display.
+
+## 2. Interface Overview
+
+- **Title bar / Ribbon**: tabs for File, Home, Draw, Modify, Annotate, Insert, Parametric, View, Manage, Output, Collaborate, etc.; hover buttons to see command names and shortcuts.
+- **Document tab bar**: below the Ribbon, shows all open drawings; a dot indicates unsaved changes; `+` creates a new tab; `×` closes a tab; unsaved changes trigger a confirmation.
+- **Left "Layer Properties" panel**: create/delete layers, color/linetype/lineweight/visibility/lock, etc.; drag its right edge to resize.
+- **Right panel**: switch via the vertical icon rail on the far right:
+  - **Properties**: geometry/style of the current layer or selected objects, editable directly;
+  - **AI Assistant**: ask questions at the bottom with OpenAI-compatible models;
+  - **System Resources**: CPU, memory, disk, handles, etc. for the system and current RustCAD process (refreshed every 0.5 s).
+  - Click the active icon to hide the panel and click again to reopen; drag the panel's left edge to resize.
+- **Bottom command line**: shows the current command prompt and accepts commands/coordinates; command history count is shown on the right.
+- **Bottom status bar**: snap/grid/ortho/polar toggle states, coordinates, zoom ratio, etc.
+
+## 3. Drawing & Commands
+
+### Direct Command Entry
+No need to click the command line first: as long as focus is not in a text box and no dialog is open, just type letters to focus the command input automatically (AutoCAD-style).
+
+Common commands (case-insensitive; type and press Enter):
+
+| Command | Function |
+|---|---|
+| `L` / `LINE` | Line |
+| `PL` / `PLINE` | Polyline |
+| `REC` / `RECTANG` | Rectangle |
+| `C` / `CIRCLE` | Circle |
+| `A` / `ARC` | Arc |
+| `EL` / `ELLIPSE` | Ellipse |
+| `PO` / `POINT` | Point |
+| `T` / `TEXT` / `MTEXT` | Text |
+| `SPL` / `SPLINE` | Spline |
+| `H` / `HATCH` | Hatch |
+| `TABLE` / `TB` | Table |
+| `M` / `MOVE` | Move |
+| `CO` / `COPY` | Copy |
+| `RO` / `ROTATE` | Rotate |
+| `SC` / `SCALE` | Scale |
+| `MI` / `MIRROR` | Mirror |
+| `O` / `OFFSET` | Offset |
+| `TR` / `TRIM` | Trim |
+| `EX` / `EXTEND` | Extend |
+| `F` / `FILLET` | Fillet |
+| `CHA` / `CHAMFER` | Chamfer |
+| `AR` / `ARRAY` | Array |
+| `J` / `JOIN` | Join |
+| `X` / `EXPLODE` | Explode |
+| `MA` / `MATCHPROP` | Match properties |
+| `B` / `BLOCK` | Create block |
+| `I` / `INSERT` | Insert block |
+| `DIM` / `DLI` | Linear dimension |
+| `DAL` | Aligned dimension |
+| `DAN` | Angular dimension |
+| `DRA` | Radius dimension |
+| `DDI` | Diameter dimension |
+| `DIMARC` | Arc-length dimension |
+| `DIMORDINATE` | Ordinate dimension |
+| `DIMCONTINUE` | Continue dimension |
+| `MLEADER` / `LEAD` | Leader |
+| `STYLE` / `TEXTSTYLE` | Text style |
+| `TABLESTYLE` | Table style |
+| `MEASURE` / `DIST` | Measure |
+| `U` / `UNDO`, `REDO` | Undo / Redo |
+| `Z` / `ZOOM` / `ZE` | Zoom to fit |
+| `SAVE`, `QSAVE` | Save |
+| `OPEN` | Open project |
+| `DXFIN` / `IMPORT` | Import DXF |
+| `DXFOUT` / `EXPORT` | Export DXF |
+| `OPTIONS` / `OP` | Global settings |
+| `UNITS`, `PAGESETUP` | Drawing units / Page setup |
+| `PRINT` / `PLOT` | Print preview |
+
+### Coordinate Input
+During a command, type directly in the command line or dynamic input box:
+- `x,y`: absolute coordinates
+- `@dx,dy`: coordinates relative to the previous point
+- `distance<angle`: polar coordinates
+- Single value: length, radius, angle, or scale factor (depends on the current prompt)
+- Full-width Chinese punctuation is normalized automatically (e.g. `，`, `＠`, `．`)
+
+### Drawing & Editing
+- Drawing tools are on the Draw Ribbon or the left vertical toolbar; pick a tool and click/type on the canvas to finish.
+- Selection: click to pick; Shift/Ctrl-click to add; drag in empty space left-to-right for window selection, right-to-left for crossing selection.
+- Grip editing: drag blue grips of selected objects; Esc cancels the current operation.
+- Right-click on canvas: context menu with finish/cancel command, cut/copy/paste/delete, select all, zoom fit, repeat last command.
+- Enter or Space: repeats the last command when idle; finishes commands like Polyline/Spline/Leader.
+- F2: open/close the command history window (history can be cleared).
+- Select all `Ctrl+A`, delete `Delete`, undo `Ctrl+Z`, redo `Ctrl+Y`.
+
+### Layers & Object Properties
+- Left Layer Properties: create layer, delete current layer (layer 0 or layers still containing entities cannot be deleted), switch current layer, show/hide, lock/unlock, change color/linetype/lineweight.
+- With one object selected, the right Properties panel edits color, layer, linetype, lineweight, transparency, etc.; text, leader, table and hatch have their own editors.
+- Text content supports multi-line editing (type newlines in the Content field in the Properties panel; `Ctrl+Enter` or clicking elsewhere commits, `Esc` cancels).
+- Table: select a table and click "Edit Table…" to change rows/columns, row height/column width, text height, rotation and each cell; resizing preserves existing cell contents.
+
+## 4. Files, Multi-Document & Autosave
+
+- **New tab**: `Ctrl+N` or File → New Tab; each tab has an independent document, undo history, camera and selection.
+- **Open project**: `Ctrl+O` or File → Open Project opens `.rcad` in a new tab; File → Recent Files lists the latest 8 projects.
+- **Save / Save As**: `Ctrl+S` saves, `Ctrl+Shift+S` saves as.
+- **Switch tabs**: click a tab title, or `Ctrl+Tab` to cycle.
+- **Close tab**: click `×` on the tab; unsaved changes prompt "Save and Close / Don't Save / Cancel".
+- **Exit**: unsaved changes prompt; "Save and Exit" saves the current tab and other named dirty tabs; unnamed dirty tabs block exit and prompt you to save or close them first.
+- **Autosave and recovery**: Settings → Behavior → Autosave configures interval and mode:
+  - Fixed folder: periodically writes separate named recovery copies without touching source files;
+  - Overwrite source: for named drawings saves directly to the source file; untitled drawings go to the recovery folder.
+  - On startup, recovery copies can be restored one by one or ignored and deleted.
+
+### DXF Import / Export
+- File → Import DXF… or `DXFIN`: runs on a background thread with a progress window so the UI stays responsive; after import an "DXF Import Notes" dialog lists unsupported/simplified items.
+- Supported: LINE, CIRCLE, ARC, LWPOLYLINE, POLYLINE, POINT, TEXT, MTEXT, block definitions/INSERT (block attributes become text); HATCH, DIMENSION, nested INSERT, non-uniform INSERT scaling and external references are skipped with notices.
+- File → Export DXF… or `DXFOUT`: exports an R12 ASCII DXF readable by other CAD tools.
+
+### Image References
+- Insert → Attach Image (`IMAGEATTACH`) inserts PNG/JPEG references; position, size, rotation and opacity are adjustable.
+
+## 5. Printing & PDF
+
+- **Print preview**: `Ctrl+P` or File → Print Preview…; toggle landscape/portrait; preview uses a cached texture for smooth large drawings.
+- **System printing**:
+  - Windows: File → Print…, the Home toolbar "Print", or "Print…" in the preview window opens the system print dialog; choose printer and copies, then print (vector GDI output with Chinese support).
+  - Linux: currently prints a temporary PDF through the system `lp` (CUPS); make sure CUPS is installed and configured.
+- **Export PDF**: "Export PDF…" in the preview window or Output → Publish PDF; Chinese text is emitted as vector outlines (no `?`), and raster image references are embedded.
+- Printing fits model space to a single page; adjust paper, orientation and margins in "Page Setup…" or Settings → Print.
+
+## 6. Global Settings
+
+Entry: File → Settings… (no default Ctrl+, shortcut; use the File menu). Settings are saved to:
+- Windows: `%APPDATA%\RustCAD\settings.ini`
+- Linux: `~/.rustcad/settings.ini` (or `$APPDATA/RustCAD/settings.ini`)
+
+Pages:
+- **Appearance**: theme (dark/light/system), accent color, density, corner radius, UI scale, font size, animations, tooltip delay, Ribbon icon size, sidebar visibility.
+- **Canvas**: background presets (charcoal, dark blue, light, etc.), coordinate HUD, axes, zoom buttons, crosshair, pickbox size, grips/snap markers/measure overlay.
+- **Drafting Aids**: grid, object snap types, polar angle, grid snap, dynamic input, snap tolerance.
+- **Print**: default paper, orientation, margins.
+- **Behavior**: command history limit, autosave toggle/interval/mode/recovery folder, toast notifications, backup on save, wheel zoom direction/strength.
+- **AI Assistant**: manage multiple OpenAI-compatible models (Base URL / API Key / model name), query available models and choose the active model.
+- **MCP Service**: enable/disable MCP service, port, Bearer Token, endpoint/Header/client config copy, reset Token, status.
+
+## 7. AI Assistant
+
+- Click the AI icon on the right rail (or press `Ctrl+Shift+A`); choose a model at the bottom and enter a natural-language request.
+- Supports OpenAI-compatible Chat Completions + tool-call APIs; add multiple model profiles in Settings → AI Assistant and query `/models`.
+- The AI uses tools to read drawing summaries and create/modify/delete entities and layers; deleting entities/layers or clearing the drawing requires clicking "Allow" in a confirmation card.
+- Click stop to cancel while running; "Task completed" and error messages appear in the conversation; if the panel is hidden, a blue unread dot appears on the AI icon when finished.
+
+## 8. MCP Service (AI Client Integration)
+
+1. Open RustCAD → File → Settings → MCP Service;
+2. Check "Enable MCP Service": RustCAD automatically starts `cad-mcp.exe` (Windows) or `cad-mcp` (Linux) from the same directory in the background, and stops it on exit;
+3. Default endpoint: `http://127.0.0.1:47921/mcp`, header: `Authorization: Bearer <Token>`;
+4. You can edit the port, copy the token, or click "Reset Token" to generate a new one; closing the settings window restarts the service with the new configuration, so update the client configuration accordingly;
+5. The settings page provides one-click copy of a sample MCP client JSON configuration.
+
+Notes:
+- MCP tool calls operate on the live document in the current RustCAD window and repaint immediately; changes share the same undo/redo history;
+- If the port is occupied or the service fails to start, a dialog appears with "Open MCP Settings", "Retry" and "Close";
+- MCP toolset interface version v1.0 (30 tools); `/health` returns `toolset_version`;
+- Restart the AI client or reconnect MCP after first use or after resetting the token.
+
+## 9. System Resources Panel
+
+Click the pulse icon on the far-right icon rail to view:
+- **System resources**: CPU usage and logical cores, physical memory, commit memory, system disk usage (progress bars turn warning color at ≥85%);
+- **Current RustCAD process**: CPU usage (share of total system capacity), working set/private memory/peak working set, handle count, uptime;
+- Refreshed about every 0.5 s and stops when the panel is hidden; Windows uses native APIs, Linux reads `/proc` and `statvfs`.
+
+## 10. Shortcut Reference
+
+| Shortcut | Function |
+|---|---|
+| `Ctrl+N` | New tab |
+| `Ctrl+O` | Open project (new tab) |
+| `Ctrl+S` / `Ctrl+Shift+S` | Save / Save As |
+| `Ctrl+P` | Print preview |
+| `Ctrl+Z` / `Ctrl+Y` (or `Ctrl+Shift+Z`) | Undo / Redo |
+| `Ctrl+X` / `Ctrl+C` / `Ctrl+V` | Cut / Copy / Paste |
+| `Ctrl+A` | Select all entities |
+| `Ctrl+Tab` | Switch to next tab |
+| `Ctrl+Shift+A` | Show/hide AI Assistant |
+| `Delete` | Delete selected objects |
+| `Esc` | Cancel current command / clear selection |
+| `Enter` / Space | Confirm; repeat last command when idle |
+| `F2` | Command history window |
+| `F3` | Object snap toggle |
+| `F7` / `F8` / `F9` / `F10` | Grid / Ortho / Grid snap / Polar tracking |
+| `F11` / `F12` | Fullscreen / Dynamic input toggle |
+| Right mouse button | Canvas context menu |
+
+## 11. FAQ
+
+- **Large DXF import is slow / UI looks stuck**: use the Release build; import runs on a background thread with a progress window. Debug builds parse slower but do not freeze the UI.
+- **MCP connection failed (ECONNREFUSED)**: ensure MCP Service is enabled and the port/token match the client configuration; if a port conflict dialog appears, change the port in Settings or close the process using it and retry.
+- **Nothing prints**: ensure a printer driver is installed (Windows) or CUPS + `lp` (Linux); check the page range in print preview first.
+- **Chinese shows as boxes / missing in PDF**: install Chinese system fonts (e.g. `fonts-noto-cjk`); PDF Chinese text is converted to outlines using system fonts.
+- **A DXF import notes dialog appears**: some entities (HATCH, DIMENSION, nested blocks, xrefs, etc.) were skipped or simplified; review the list and recreate them as needed.
+- **How to clean recovery files**: choose ignore-and-delete in the startup recovery dialog, or restore each file and save it under a new name.
+
+## License
+
+This project is licensed under the [Apache License 2.0](LICENSE).

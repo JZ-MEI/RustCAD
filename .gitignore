@@ -15,5 +15,6 @@ Thumbs.db
 # Markdown 文档：仅提交根目录 README.md 与用户使用说明（其他设计/路线图文档保留在本地）
 *.md
 !/README.md
-!/README.en.md
+!/README-EN.md
 !/USER_GUIDE.md
+!/USER_GUIDE-EN.md

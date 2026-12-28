@@ -4,7 +4,7 @@ RustCAD 是一个使用 Rust 开发的轻量二维 CAD 桌面应用，支持 Win
 
 面向最终用户的操作说明见：[用户使用说明（USER_GUIDE.md）](USER_GUIDE.md)。
 
-English version: [README.en.md](README.en.md).
+English docs: [README-EN.md](README-EN.md) · [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 
 ## 已实现功能
 

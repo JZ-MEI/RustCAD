@@ -2,7 +2,7 @@
 
 RustCAD is a lightweight 2D CAD desktop application written in Rust for Windows and Linux. It covers drawing and editing, layers, dimensions, native project files, DXF import/export, printing/PDF export, multi-document tabs, an AI assistant, and real-time MCP integration.
 
-For end-user documentation (Chinese), see [USER_GUIDE.md](USER_GUIDE.md).  
+User guide: [USER_GUIDE-EN.md](USER_GUIDE-EN.md) (English) · [USER_GUIDE.md](USER_GUIDE.md) (Chinese).  
 中文 README: [README.md](README.md).
 
 ## Implemented Features
