@@ -53,7 +53,6 @@ install -m 0644 %{rustcad_source_dir}/packaging/linux/rustcad.desktop %{buildroo
 install -m 0644 %{rustcad_source_dir}/packaging/linux/rustcad.png %{buildroot}%{_datadir}/icons/hicolor/128x128/apps/rustcad.png
 install -m 0644 %{rustcad_source_dir}/README.md %{buildroot}%{_docdir}/rustcad/README.md
 install -m 0644 %{rustcad_source_dir}/LICENSE %{buildroot}%{_docdir}/rustcad/LICENSE
-install -m 0644 %{rustcad_source_dir}/demo.rcad %{buildroot}%{_docdir}/rustcad/demo.rcad
 install -m 0644 %{rustcad_source_dir}/crates/cad-app/assets/icons/LICENSE-tabler %{buildroot}%{_docdir}/rustcad/LICENSE-tabler.txt
 install -m 0644 %{rustcad_source_dir}/crates/cad-app/assets/icons/LICENSE-lucide %{buildroot}%{_docdir}/rustcad/LICENSE-lucide.txt
 
@@ -65,6 +64,5 @@ install -m 0644 %{rustcad_source_dir}/crates/cad-app/assets/icons/LICENSE-lucide
 %{_datadir}/icons/hicolor/128x128/apps/rustcad.png
 %{_docdir}/rustcad/README.md
 %{_docdir}/rustcad/LICENSE
-%{_docdir}/rustcad/demo.rcad
 %{_docdir}/rustcad/LICENSE-tabler.txt
 %{_docdir}/rustcad/LICENSE-lucide.txt

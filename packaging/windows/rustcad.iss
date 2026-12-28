@@ -49,7 +49,6 @@ Source: "..\..\dist\stage\RustCAD.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\stage\cad-mcp.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\stage\README.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\stage\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\..\dist\stage\demo.rcad"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\stage\rustcad.ico"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\stage\LICENSE-tabler.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\dist\stage\LICENSE-lucide.txt"; DestDir: "{app}"; Flags: ignoreversion
