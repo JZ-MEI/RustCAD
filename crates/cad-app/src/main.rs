@@ -25,13 +25,14 @@ mod ui;
 
 use cad_core::{
     Aabb, Arc, BlockComponent, BlockRef, Circle, Color, Constraint, ConstraintKind, Dimension,
-    DimensionKind, DimensionStyle, Document, DocumentError, Ellipse, EntityId, EntityStyle,
-    Geometry, Hatch, Image, LINE_WEIGHT_PRESETS, LayerId, Leader, LengthUnit, LineType, LinearAxis,
-    OrdinateAxis, Parameter, Point2, PointPart, PointRef, Polyline, RectSelectMode, ResolvedStyle,
-    Revision, Segment, SnapOptions, SnapResult, SnapType, Spline, Table, Text, Transform2,
-    XrefRecord, break_geometry, chamfer_lines, compare_documents, distance, evaluate_expression,
-    extend_geometry, fillet_lines, join_geometries, offset_geometry, pick_in_rect, pick_topmost,
-    pt, revision_cloud, snap, solve_constraints, stretch_geometry, trim_geometry,
+    DimensionKind, DimensionLink, DimensionLinkRole, DimensionStyle, Document, DocumentError,
+    Ellipse, EntityId, EntityStyle, Geometry, Hatch, Image, LINE_WEIGHT_PRESETS, LayerId, Leader,
+    LengthUnit, LineType, LinearAxis, OrdinateAxis, Parameter, Point2, PointPart, PointRef,
+    Polyline, RectSelectMode, ResolvedStyle, Revision, Segment, SnapOptions, SnapResult, SnapType,
+    Spline, Table, Text, Transform2, XrefRecord, break_geometry, chamfer_lines, compare_documents,
+    distance, evaluate_expression, extend_geometry, fillet_lines, join_geometries, offset_geometry,
+    pick_in_rect, pick_topmost, pt, revision_cloud, snap, solve_constraints, stretch_geometry,
+    trim_geometry,
 };
 use cad_io::{load_from_file, save_to_file};
 use cad_render::{CadPaintCallback, Camera2d, LineRenderer, SceneSnapshot, tessellate_geometry};
@@ -224,6 +225,7 @@ enum Command {
         path: String,
         width: f64,
         height: f64,
+        pdf_page: Option<u32>,
     },
     Move {
         base: Option<Point2>,
@@ -259,6 +261,73 @@ struct GripDrag {
     grip: usize,
     origin: Point2,
     preview: Option<Geometry>,
+}
+
+/// 提取闭合图元的多边形边界（用于图案填充边界与孤岛检测）。
+fn closed_polygon_for_geometry(geometry: &Geometry) -> Option<Vec<Point2>> {
+    match geometry {
+        Geometry::Polyline(polyline) if polyline.closed && polyline.points.len() >= 3 => {
+            Some(polyline.points.clone())
+        }
+        Geometry::Circle(circle) => Some(
+            (0..96)
+                .map(|i| circle.point_at_angle(std::f64::consts::TAU * i as f64 / 96.0))
+                .collect(),
+        ),
+        Geometry::Ellipse(ellipse) => {
+            Some((0..96).map(|i| ellipse.point_at(i as f64 / 96.0)).collect())
+        }
+        Geometry::Spline(spline) if spline.closed => {
+            let points = spline.sampled_points(12);
+            (points.len() >= 3).then_some(points)
+        }
+        _ => None,
+    }
+}
+
+fn dim_command_tag(command: &Command) -> u8 {
+    match command {
+        Command::LinearDim { .. } => 1,
+        Command::AlignedDim { .. } => 2,
+        Command::AngularDim { .. } => 3,
+        Command::OrdinateDim { .. } => 4,
+        Command::DimContinue { .. } => 5,
+        Command::RadiusDim { .. } => 6,
+        Command::DiameterDim { .. } => 7,
+        Command::ArcLengthDim { .. } => 8,
+        _ => 0,
+    }
+}
+
+fn dim_click_role(command: &Command) -> Option<DimensionLinkRole> {
+    match command {
+        Command::LinearDim { p1: None, .. } | Command::AlignedDim { p1: None, .. } => {
+            Some(DimensionLinkRole::Point1)
+        }
+        Command::LinearDim {
+            p1: Some(_),
+            p2: None,
+            ..
+        }
+        | Command::AlignedDim {
+            p1: Some(_),
+            p2: None,
+            ..
+        } => Some(DimensionLinkRole::Point2),
+        Command::AngularDim { vertex: None, .. } => Some(DimensionLinkRole::Vertex),
+        Command::AngularDim {
+            vertex: Some(_),
+            p1: None,
+            ..
+        } => Some(DimensionLinkRole::Point1),
+        Command::AngularDim {
+            vertex: Some(_),
+            p1: Some(_),
+            ..
+        } => Some(DimensionLinkRole::Point2),
+        Command::OrdinateDim { point: None } => Some(DimensionLinkRole::Point1),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -316,6 +385,8 @@ struct CadApp {
     layer_rename: Option<(LayerId, String)>,
     /// 正在编辑的文字实体内容缓冲。
     text_edit: Option<(EntityId, String)>,
+    block_attr_edit: Option<(EntityId, String, String)>,
+    block_attr_dialog: Option<ui::BlockAttributeDialogState>,
     window_title: String,
     // 新界面状态
     ribbon_tab: usize,
@@ -373,6 +444,9 @@ struct CadApp {
     pending_image_export: Option<PathBuf>,
     last_canvas_rect: Rect,
     last_linear_dim: Option<LinearDimAnchor>,
+    pending_dim_links: Vec<DimensionLink>,
+    pending_dim_tag: u8,
+    pending_dim_target_entity: Option<EntityId>,
     markup_manager: bool,
     markup_input: Option<ui::MarkupInputState>,
     field_dialog: bool,
@@ -494,6 +568,8 @@ impl CadApp {
             current_layer,
             layer_rename: None,
             text_edit: None,
+            block_attr_edit: None,
+            block_attr_dialog: None,
             window_title: String::new(),
             ribbon_tab: 0,
             ribbon_tab_anim_start: 0.0,
@@ -552,6 +628,9 @@ impl CadApp {
             pending_image_export: None,
             last_canvas_rect: Rect::from_min_size(Pos2::new(0.0, 0.0), vec2(1.0, 1.0)),
             last_linear_dim: None,
+            pending_dim_links: Vec::new(),
+            pending_dim_tag: 0,
+            pending_dim_target_entity: None,
             markup_manager: false,
             markup_input: None,
             field_dialog: false,
@@ -1371,6 +1450,9 @@ impl CadApp {
             ToolKind::RadiusDim => Command::RadiusDim { target: None },
         };
         self.text_edit = None;
+        self.pending_dim_links.clear();
+        self.pending_dim_tag = 0;
+        self.pending_dim_target_entity = None;
         if kind != ToolKind::Select {
             self.status.clear();
         }
@@ -1394,6 +1476,9 @@ impl CadApp {
         if !matches!(self.command, Command::None) {
             let was_measure = matches!(self.command, Command::Measure { .. });
             self.command = Command::None;
+            self.pending_dim_links.clear();
+            self.pending_dim_tag = 0;
+            self.pending_dim_target_entity = None;
             self.current_snap = None;
             if was_measure {
                 self.measure_result = None;
@@ -1495,6 +1580,9 @@ impl CadApp {
     // ---------- 编辑操作 ----------
 
     fn annotation_style(&self) -> DimensionStyle {
+        if let Some(entry) = self.doc.current_dimension_style() {
+            return entry.style;
+        }
         let unit = 1.0 / self.camera.zoom;
         DimensionStyle {
             text_height: 15.0 * unit,
@@ -1533,15 +1621,54 @@ impl CadApp {
     }
 
     fn add_dimension(&mut self, kind: DimensionKind) -> bool {
+        let mut associations = std::mem::take(&mut self.pending_dim_links);
+        self.pending_dim_tag = 0;
+        if let Some(entity_id) = self.pending_dim_target_entity.take() {
+            let center = match &kind {
+                DimensionKind::Radial { center, .. }
+                | DimensionKind::Diameter { center, .. }
+                | DimensionKind::ArcLength { center, .. } => Some(*center),
+                _ => None,
+            };
+            if let (Some(center), Some(entity)) = (center, self.doc.entity(entity_id)) {
+                associations.retain(|link| link.role != DimensionLinkRole::Target);
+                associations.push(DimensionLink {
+                    entity: entity.persistent_id(),
+                    role: DimensionLinkRole::Target,
+                    snap: None,
+                    point: center,
+                });
+            }
+        }
         let geometry = Geometry::Dimension(Dimension {
             kind,
             style: self.annotation_style(),
+            associations,
         });
         if let Err(error) = geometry.validate() {
             self.status = format!("创建标注失败: {error}");
             return false;
         }
         self.add_geometry(geometry)
+    }
+
+    fn dim_link_from_snap(&self, world: Point2, role: DimensionLinkRole) -> Option<DimensionLink> {
+        let snap = self.current_snap?;
+        if snap.kind == SnapType::Intersection {
+            return None;
+        }
+        let entity_id = snap.entity?;
+        let entity = self.doc.entity(entity_id)?;
+        let tolerance = 1e-6 * (1.0 + distance(snap.point, pt(0.0, 0.0)));
+        if distance(snap.point, world) > tolerance.max(1e-9) {
+            return None;
+        }
+        Some(DimensionLink {
+            entity: entity.persistent_id(),
+            role,
+            snap: Some(snap.kind),
+            point: snap.point,
+        })
     }
 
     fn add_geometry(&mut self, geometry: Geometry) -> bool {
@@ -1788,6 +1915,7 @@ impl CadApp {
                 Geometry::Block(BlockRef {
                     block: block_uuid,
                     transform,
+                    attributes: Vec::new(),
                 }),
                 insert_layer,
             )
@@ -1840,6 +1968,9 @@ impl CadApp {
                         .unwrap_or(ref_layer)
                 };
                 parts.push((geometry, layer, component.style));
+            }
+            for geometry in self.doc.expanded_block_attribute_geometries(block_ref) {
+                parts.push((geometry, ref_layer, EntityStyle::BY_LAYER));
             }
             tasks.push(Task {
                 block_entity: id,
@@ -2549,6 +2680,7 @@ impl CadApp {
                 Geometry::Block(BlockRef {
                     block: uuid,
                     transform,
+                    attributes: Vec::new(),
                 }),
                 layer,
             )?;
@@ -2723,8 +2855,56 @@ impl CadApp {
             path: path.to_string_lossy().to_string(),
             width,
             height,
+            pdf_page: None,
         };
         self.status = "附着图像：指定图像左下角插入点（Esc 取消）".to_string();
+    }
+
+    fn attach_pdf_underlay_dialog(&mut self, ctx: &egui::Context) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("PDF 文件 (*.pdf)", &["pdf"])
+            .pick_file()
+        else {
+            return;
+        };
+        let path_string = path.to_string_lossy().to_string();
+        let Some(info) = cad_render::pdf_page_info(&path_string, 0) else {
+            let message = "无法读取 PDF 文件（可能已损坏、加密或格式不受支持）".to_string();
+            self.status = message.clone();
+            self.toast_message(ctx, message);
+            return;
+        };
+        if !(info.width_pt.is_finite()
+            && info.height_pt.is_finite()
+            && info.width_pt > 0.0
+            && info.height_pt > 0.0)
+        {
+            return;
+        }
+        let width = self.zoom_tol(420.0);
+        let height = width * info.height_pt as f64 / info.width_pt as f64;
+        if !(height.is_finite() && height > 0.0) {
+            return;
+        }
+        self.box_select = None;
+        self.grip_drag = None;
+        self.current_snap = None;
+        self.hover_grip = None;
+        self.zoom_window = false;
+        self.measure_result = None;
+        self.dyn_input_editing = false;
+        self.dyn_input_buf.clear();
+        self.dyn_input_anchor = None;
+        self.command = Command::Image {
+            path: path_string,
+            width,
+            height,
+            pdf_page: Some(0),
+        };
+        self.status = format!(
+            "附着 PDF 底图（共 {} 页，当前第 1 页）：指定左下角插入点（Esc 取消）",
+            info.page_count.max(1)
+        );
     }
 
     fn open_layout_dialog(&mut self) {
@@ -3592,6 +3772,19 @@ impl CadApp {
 
     /// 在命令状态下处理一次点击（坐标已应用对象捕捉）。
     fn handle_click(&mut self, world: Point2, raw_world: Point2) {
+        let click_tag = dim_command_tag(&self.command);
+        if click_tag == 0 || click_tag != self.pending_dim_tag {
+            self.pending_dim_links.clear();
+            self.pending_dim_target_entity = None;
+            self.pending_dim_tag = click_tag;
+        }
+        if let Some(role) = dim_click_role(&self.command) {
+            if let Some(link) = self.dim_link_from_snap(world, role) {
+                self.pending_dim_links
+                    .retain(|existing| existing.role != role);
+                self.pending_dim_links.push(link);
+            }
+        }
         let command = std::mem::replace(&mut self.command, Command::None);
         match command {
             Command::None => {}
@@ -3803,15 +3996,19 @@ impl CadApp {
             }
             Command::DiameterDim { target } => match target {
                 None => {
+                    self.pending_dim_target_entity = None;
                     let picked = pick_topmost(&self.doc, raw_world, self.zoom_tol(PICK_PIXELS))
-                        .and_then(|id| self.doc.entity(id).map(|e| e.geometry().clone()))
-                        .and_then(|geometry| match geometry {
-                            Geometry::Circle(circle) => Some((circle.center(), circle.radius())),
-                            Geometry::Arc(arc) => Some((arc.center(), arc.radius())),
+                        .and_then(|id| self.doc.entity(id).map(|e| (id, e.geometry().clone())))
+                        .and_then(|(id, geometry)| match geometry {
+                            Geometry::Circle(circle) => {
+                                Some((circle.center(), circle.radius(), id))
+                            }
+                            Geometry::Arc(arc) => Some((arc.center(), arc.radius(), id)),
                             _ => None,
                         });
                     match picked {
-                        Some((center, radius)) => {
+                        Some((center, radius, entity)) => {
+                            self.pending_dim_target_entity = Some(entity);
                             self.status = "直径标注：点击放置尺寸线方向".to_string();
                             self.command = Command::DiameterDim {
                                 target: Some((center, radius)),
@@ -3881,19 +4078,24 @@ impl CadApp {
             },
             Command::ArcLengthDim { target } => match target {
                 None => {
+                    self.pending_dim_target_entity = None;
                     let picked = pick_topmost(&self.doc, raw_world, self.zoom_tol(PICK_PIXELS))
-                        .and_then(|id| self.doc.entity(id).map(|e| e.geometry().clone()))
-                        .and_then(|geometry| match geometry {
+                        .and_then(|id| self.doc.entity(id).map(|e| (id, e.geometry().clone())))
+                        .and_then(|(id, geometry)| match geometry {
                             Geometry::Arc(arc) => Some((
-                                arc.center(),
-                                arc.radius(),
-                                arc.start_angle(),
-                                arc.sweep_angle(),
+                                (
+                                    arc.center(),
+                                    arc.radius(),
+                                    arc.start_angle(),
+                                    arc.sweep_angle(),
+                                ),
+                                id,
                             )),
                             _ => None,
                         });
                     match picked {
-                        Some(target) => {
+                        Some((target, entity)) => {
+                            self.pending_dim_target_entity = Some(entity);
                             self.status = "弧长标注：指定尺寸弧位置".to_string();
                             self.command = Command::ArcLengthDim {
                                 target: Some(target),
@@ -4288,6 +4490,7 @@ impl CadApp {
                 let geometry = Geometry::Block(BlockRef {
                     block: block_uuid,
                     transform: Transform2::translation(world - pt(0.0, 0.0)),
+                    attributes: Vec::new(),
                 });
                 let layer = self.current_layer;
                 match self.doc.transact(|tx| tx.add_entity(geometry, layer)) {
@@ -4688,31 +4891,32 @@ impl CadApp {
                 let Some(entity) = self.doc.entity(id).cloned() else {
                     return;
                 };
-                let boundary = match entity.geometry() {
-                    Geometry::Polyline(polyline)
-                        if polyline.closed && polyline.points.len() >= 3 =>
-                    {
-                        Some(polyline.points.clone())
-                    }
-                    Geometry::Circle(circle) => Some(
-                        (0..96)
-                            .map(|i| circle.point_at_angle(std::f64::consts::TAU * i as f64 / 96.0))
-                            .collect::<Vec<_>>(),
-                    ),
-                    Geometry::Ellipse(ellipse) => Some(
-                        (0..96)
-                            .map(|i| ellipse.point_at(i as f64 / 96.0))
-                            .collect::<Vec<_>>(),
-                    ),
-                    _ => None,
-                };
+                let boundary = closed_polygon_for_geometry(entity.geometry());
                 match boundary {
                     Some(boundary) => {
+                        // 收集其它可见闭合图元，检测完全位于边界内部的孤岛
+                        let candidates: Vec<Vec<Point2>> = self
+                            .doc
+                            .entities()
+                            .filter(|(other_id, _)| *other_id != id)
+                            .filter_map(|(_, other)| {
+                                let layer = self.doc.layer(other.layer())?;
+                                if !layer.is_visible() {
+                                    return None;
+                                }
+                                closed_polygon_for_geometry(other.geometry())
+                            })
+                            .collect();
+                        let islands = cad_core::detect_hatch_islands(&boundary, &candidates);
+                        let island_count = islands.len();
                         let hatch = Hatch {
                             boundary,
-                            angle: std::f64::consts::FRAC_PI_4,
+                            angle: 0.0,
                             spacing: self.zoom_tol(14.0).max(1e-6),
                             double: false,
+                            pattern: "ANSI31".to_string(),
+                            islands,
+                            island_mode: cad_core::IslandMode::Normal,
                         };
                         let geometry = Geometry::Hatch(hatch);
                         match self
@@ -4721,8 +4925,13 @@ impl CadApp {
                         {
                             Ok(new_id) => {
                                 self.selection = vec![new_id];
-                                self.status = "已创建图案填充（可在特性面板修改角度/间距/交叉线）"
-                                    .to_string();
+                                self.status = if island_count > 0 {
+                                    format!(
+                                        "已创建图案填充（检测到 {island_count} 个孤岛，可在特性面板修改图案/角度/间距/孤岛模式）"
+                                    )
+                                } else {
+                                    "已创建图案填充（可在特性面板修改图案/角度/间距）".to_string()
+                                };
                             }
                             Err(error) => {
                                 self.status = format!("图案填充失败: {error}");
@@ -4730,7 +4939,8 @@ impl CadApp {
                         }
                     }
                     None => {
-                        self.status = "图案填充：仅支持闭合多段线、圆或椭圆作为边界".to_string();
+                        self.status =
+                            "图案填充：仅支持闭合多段线、圆、椭圆或闭合样条作为边界".to_string();
                     }
                 }
                 self.command = Command::Hatch;
@@ -4739,6 +4949,7 @@ impl CadApp {
                 path,
                 width,
                 height,
+                pdf_page,
             } => {
                 let geometry = Geometry::Image(Image {
                     path: path.clone(),
@@ -4747,6 +4958,7 @@ impl CadApp {
                     height,
                     rotation: 0.0,
                     opacity: 1.0,
+                    pdf_page,
                 });
                 match self
                     .doc
@@ -4754,9 +4966,13 @@ impl CadApp {
                 {
                     Ok(new_id) => {
                         self.selection = vec![new_id];
-                        self.status = format!("已附着图像：{path}");
+                        self.status = if pdf_page.is_some() {
+                            format!("已附着 PDF 底图：{path}")
+                        } else {
+                            format!("已附着图像：{path}")
+                        };
                     }
-                    Err(error) => self.status = format!("附着图像失败: {error}"),
+                    Err(error) => self.status = format!("附着失败: {error}"),
                 }
                 self.command = Command::None;
             }
@@ -4925,15 +5141,23 @@ impl CadApp {
             },
             Command::RadiusDim { target } => match target {
                 None => {
+                    self.pending_dim_target_entity = None;
                     let picked = pick_topmost(&self.doc, raw_world, self.zoom_tol(PICK_PIXELS))
-                        .and_then(|id| self.doc.entity(id).map(|entity| entity.geometry().clone()))
-                        .and_then(|geometry| match geometry {
-                            Geometry::Circle(circle) => Some((circle.center(), circle.radius())),
-                            Geometry::Arc(arc) => Some((arc.center(), arc.radius())),
+                        .and_then(|id| {
+                            self.doc
+                                .entity(id)
+                                .map(|entity| (id, entity.geometry().clone()))
+                        })
+                        .and_then(|(id, geometry)| match geometry {
+                            Geometry::Circle(circle) => {
+                                Some((circle.center(), circle.radius(), id))
+                            }
+                            Geometry::Arc(arc) => Some((arc.center(), arc.radius(), id)),
                             _ => None,
                         });
                     match picked {
-                        Some((center, radius)) => {
+                        Some((center, radius, entity)) => {
+                            self.pending_dim_target_entity = Some(entity);
                             self.status = "半径标注：点击放置引线方向".to_string();
                             self.command = Command::RadiusDim {
                                 target: Some((center, radius)),
@@ -5033,6 +5257,7 @@ impl CadApp {
                             angle,
                         },
                         style: self.annotation_style(),
+                        associations: Vec::new(),
                     };
                     vec![Geometry::Dimension(dim)]
                 } else {
@@ -5087,6 +5312,7 @@ impl CadApp {
                             dim_radius,
                         },
                         style: self.annotation_style(),
+                        associations: Vec::new(),
                     };
                     vec![Geometry::Dimension(dim)]
                 } else {
@@ -5107,6 +5333,7 @@ impl CadApp {
                             axis,
                         },
                         style: self.annotation_style(),
+                        associations: Vec::new(),
                     };
                     vec![Geometry::Dimension(dim)]
                 } else {
@@ -5125,6 +5352,7 @@ impl CadApp {
                                 axis: anchor.axis,
                             },
                             style: self.annotation_style(),
+                            associations: Vec::new(),
                         };
                         return vec![Geometry::Dimension(dim)];
                     }
@@ -5150,6 +5378,7 @@ impl CadApp {
                 path,
                 width,
                 height,
+                pdf_page,
             } => vec![Geometry::Image(Image {
                 path: path.clone(),
                 insertion: cursor,
@@ -5157,6 +5386,7 @@ impl CadApp {
                 height: *height,
                 rotation: 0.0,
                 opacity: 1.0,
+                pdf_page: *pdf_page,
             })],
             Command::Rotate { base: Some(base) } => {
                 if distance(*base, cursor) > 0.0 {
@@ -5219,6 +5449,7 @@ impl CadApp {
                     vec![Geometry::Block(BlockRef {
                         block: definition.persistent_id(),
                         transform: Transform2::translation(cursor - pt(0.0, 0.0)),
+                        attributes: Vec::new(),
                     })]
                 })
                 .unwrap_or_default(),
@@ -5251,6 +5482,7 @@ impl CadApp {
                         axis,
                     },
                     style: self.annotation_style(),
+                    associations: Vec::new(),
                 };
                 dim.validate()
                     .ok()
@@ -5273,6 +5505,7 @@ impl CadApp {
                         axis: LinearAxis::Aligned,
                     },
                     style: self.annotation_style(),
+                    associations: Vec::new(),
                 };
                 dim.validate()
                     .ok()
@@ -5297,6 +5530,7 @@ impl CadApp {
                             radius,
                         },
                         style: self.annotation_style(),
+                        associations: Vec::new(),
                     };
                     dim.validate()
                         .ok()
@@ -5318,6 +5552,7 @@ impl CadApp {
                             angle,
                         },
                         style: self.annotation_style(),
+                        associations: Vec::new(),
                     };
                     vec![Geometry::Dimension(dim)]
                 } else {
@@ -5525,6 +5760,7 @@ impl CadApp {
             "TABLE" | "TB" => self.set_tool(ToolKind::Table),
             "H" | "HATCH" => self.set_tool(ToolKind::Hatch),
             "IMAGEATTACH" | "IAT" | "IMAGE" => self.attach_image_dialog(ctx),
+            "PDFATTACH" | "PDF" => self.attach_pdf_underlay_dialog(ctx),
             "XREF" | "XR" => self.xref_dialog = true,
             "VPORTS" | "LAYOUT" => self.open_layout_dialog(),
             "SHEETSET" => self.open_sheets_dialog(),
@@ -5554,6 +5790,7 @@ impl CadApp {
             "MARKUP" => self.markup_manager = true,
             "FIELD" => self.field_dialog = true,
             "STYLE" | "TEXTSTYLE" => self.open_style_manager(ui::StyleKind::Text),
+            "DIMSTYLE" | "DSTYLE" => self.open_style_manager(ui::StyleKind::Dimension),
             "MLEADERSTYLE" => self.open_style_manager(ui::StyleKind::Leader),
             "TABLESTYLE" => self.open_style_manager(ui::StyleKind::Table),
             "X" | "EXPLODE" => self.explode_selection(),
@@ -5850,7 +6087,13 @@ impl CadApp {
             Command::Hatch => {
                 "图案填充  点击闭合多段线 / 圆 / 椭圆作为边界（Esc 结束）".to_string()
             }
-            Command::Image { .. } => "附着图像  指定图像左下角插入点（Esc 取消）".to_string(),
+            Command::Image { pdf_page, .. } => {
+                if pdf_page.is_some() {
+                    "附着 PDF 底图  指定左下角插入点（Esc 取消）".to_string()
+                } else {
+                    "附着图像  指定图像左下角插入点（Esc 取消）".to_string()
+                }
+            }
             Command::Fillet { first: None, .. } => "圆角  选择第一条直线".to_string(),
             Command::Fillet { radius, .. } => {
                 format!("圆角  选择第二条直线（半径 {radius}）")

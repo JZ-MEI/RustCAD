@@ -55,6 +55,13 @@ pub fn save_to_writer<W: Write + Seek>(doc: &Document, writer: W) -> Result<(), 
             xrefs: project.xrefs,
             constraints: project.constraints,
             parameters: project.parameters,
+            block_definition_attributes: project.block_definition_attributes,
+            block_ref_attributes: project.block_ref_attributes,
+            dimension_associations: project.dimension_associations,
+            dimension_styles: project.dimension_styles,
+            current_dimension_style: project.current_dimension_style,
+            pdf_underlay_pages: project.pdf_underlay_pages,
+            hatch_patterns: project.hatch_patterns,
         },
         geometry: GeometryInfo {
             file: GEOMETRY_ENTRY.to_string(),
@@ -175,6 +182,13 @@ pub fn load_from_reader<R: Read + Seek>(reader: R) -> Result<Document, IoError> 
         xrefs: manifest.document.xrefs,
         constraints: manifest.document.constraints,
         parameters: manifest.document.parameters,
+        block_definition_attributes: manifest.document.block_definition_attributes,
+        block_ref_attributes: manifest.document.block_ref_attributes,
+        dimension_associations: manifest.document.dimension_associations,
+        dimension_styles: manifest.document.dimension_styles,
+        current_dimension_style: manifest.document.current_dimension_style,
+        pdf_underlay_pages: manifest.document.pdf_underlay_pages,
+        hatch_patterns: manifest.document.hatch_patterns,
     };
     let doc = Document::from_project(project)?;
 

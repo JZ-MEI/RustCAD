@@ -87,6 +87,7 @@ fn arclength_and_ordinate_dimensions() {
             dim_radius: 12.0,
         },
         style: DimensionStyle::default(),
+        associations: Vec::new(),
     };
     arc_dim.validate().unwrap();
     assert!((arc_dim.value() - 10.0 * std::f64::consts::FRAC_PI_2).abs() < 1e-9);
@@ -110,6 +111,7 @@ fn arclength_and_ordinate_dimensions() {
             axis: OrdinateAxis::X,
         },
         style: DimensionStyle::default(),
+        associations: Vec::new(),
     };
     ord_x.validate().unwrap();
     assert!((ord_x.value() - 3.0).abs() < 1e-9);
@@ -123,6 +125,7 @@ fn arclength_and_ordinate_dimensions() {
             axis: OrdinateAxis::Y,
         },
         style: DimensionStyle::default(),
+        associations: Vec::new(),
     };
     assert!((ord_y.value() - 4.0).abs() < 1e-9);
 }
@@ -134,6 +137,7 @@ fn markups_and_style_metadata_transactions() {
         tx.add_markup(pt(1.0, 2.0), "检查门窗尺寸")?;
         tx.save_text_style(TextStyle {
             name: "标题".to_string(),
+            font_family: String::new(),
             height: 8.0,
             width_factor: 1.2,
             oblique_angle: 0.0,

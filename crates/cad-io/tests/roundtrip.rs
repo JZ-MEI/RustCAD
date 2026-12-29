@@ -499,6 +499,7 @@ fn blocks_and_transparency_roundtrip() {
                 Geometry::Block(BlockRef {
                     block: block_uuid,
                     transform: Transform2::translation(pt(50.0, 0.0) - pt(0.0, 0.0)),
+                    attributes: Vec::new(),
                 }),
                 walls,
             )?;
@@ -593,6 +594,7 @@ fn markups_styles_and_new_geometry_roundtrip() {
         tx.add_markup(pt(1.0, 1.0), "批注")?;
         tx.save_text_style(TextStyle {
             name: "T1".to_string(),
+            font_family: String::new(),
             height: 5.0,
             width_factor: 1.0,
             oblique_angle: 0.0,

@@ -298,6 +298,7 @@ fn text_and_dimension_export_as_dxf_primitives_and_text_reimports() {
                     text_height: 10.0,
                     ..DimensionStyle::default()
                 },
+                associations: Vec::new(),
             }),
             default,
         )
@@ -395,4 +396,57 @@ fn imports_blocks_insert_and_mtext() {
         .find_map(|(_, e)| imported.document.geometry_bounds(e.geometry()))
         .expect("bounds");
     assert!(bounds.min.x <= 101.0 && bounds.max.x >= 109.0, "{bounds:?}");
+}
+
+#[test]
+fn imports_block_attribute_definitions_and_values() {
+    let dxf = "0\r\nSECTION\r\n2\r\nBLOCKS\r\n\
+0\r\nBLOCK\r\n8\r\n0\r\n2\r\nATBLK\r\n70\r\n0\r\n10\r\n0\r\n20\r\n0\r\n30\r\n0\r\n\
+0\r\nLINE\r\n8\r\n0\r\n10\r\n0\r\n20\r\n0\r\n30\r\n0\r\n11\r\n10\r\n21\r\n0\r\n31\r\n0\r\n\
+0\r\nATTDEF\r\n8\r\n0\r\n10\r\n1\r\n20\r\n2\r\n30\r\n0\r\n40\r\n2.5\r\n1\r\nDefaultTitle\r\n3\r\nTitlePrompt\r\n2\r\nTITLE\r\n70\r\n0\r\n\
+0\r\nENDBLK\r\n0\r\nENDSEC\r\n\
+0\r\nSECTION\r\n2\r\nENTITIES\r\n\
+0\r\nINSERT\r\n5\r\n30\r\n8\r\n0\r\n2\r\nATBLK\r\n66\r\n1\r\n10\r\n100\r\n20\r\n50\r\n30\r\n0\r\n\
+0\r\nATTRIB\r\n8\r\n0\r\n10\r\n101\r\n20\r\n52\r\n30\r\n0\r\n40\r\n2.5\r\n1\r\nActualTitle\r\n2\r\nTITLE\r\n70\r\n0\r\n\
+0\r\nSEQEND\r\n8\r\n0\r\n\
+0\r\nENDSEC\r\n0\r\nEOF\r\n";
+    let imported = import_dxf_str(dxf).unwrap();
+    let definition = imported
+        .document
+        .block_by_name("ATBLK")
+        .expect("block definition");
+    assert_eq!(definition.attributes().len(), 1);
+    let attr = &definition.attributes()[0];
+    assert_eq!(attr.tag, "TITLE");
+    assert_eq!(attr.prompt, "TitlePrompt");
+    assert_eq!(attr.default_value, "DefaultTitle");
+    assert!((attr.position.x - 1.0).abs() < 1e-9 && (attr.position.y - 2.0).abs() < 1e-9);
+    assert!(attr.visible);
+    let mut found = false;
+    for (_, entity) in imported.document.entities() {
+        if let cad_core::Geometry::Block(block_ref) = entity.geometry() {
+            assert_eq!(block_ref.attribute_value("TITLE"), Some("ActualTitle"));
+            found = true;
+        }
+    }
+    assert!(found, "insert entity with attributes");
+    // 展开后属性文字应位于插入点附近
+    let flattened = imported
+        .document
+        .entities()
+        .find_map(|(_, e)| {
+            matches!(e.geometry(), cad_core::Geometry::Block(_))
+                .then(|| imported.document.flatten_geometry(e.geometry()))
+        })
+        .unwrap();
+    let attr_text = flattened
+        .iter()
+        .find_map(|g| match g {
+            cad_core::Geometry::Text(t) => Some(t),
+            _ => None,
+        })
+        .expect("attribute text");
+    assert_eq!(attr_text.content, "ActualTitle");
+    assert!((attr_text.position.x - 101.0).abs() < 1e-9);
+    assert!((attr_text.position.y - 52.0).abs() < 1e-9);
 }

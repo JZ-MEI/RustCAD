@@ -59,6 +59,7 @@ fn dimension_values_graphics_and_editing() {
             axis: LinearAxis::Horizontal,
         },
         style,
+        associations: Vec::new(),
     };
     horizontal.validate().unwrap();
     assert!(close(horizontal.value(), 30.0));
@@ -76,6 +77,7 @@ fn dimension_values_graphics_and_editing() {
             axis: LinearAxis::Vertical,
         },
         style,
+        associations: Vec::new(),
     };
     assert!(close(vertical.value(), 40.0));
     // 对齐
@@ -87,6 +89,7 @@ fn dimension_values_graphics_and_editing() {
             axis: LinearAxis::Aligned,
         },
         style,
+        associations: Vec::new(),
     };
     assert!(close(aligned.value(), 5.0));
     assert_eq!(aligned.label(), "5.00");
@@ -99,6 +102,7 @@ fn dimension_values_graphics_and_editing() {
             radius: 5.0,
         },
         style,
+        associations: Vec::new(),
     };
     angular.validate().unwrap();
     assert!(close(angular.value(), 90.0));
@@ -114,6 +118,7 @@ fn dimension_values_graphics_and_editing() {
             angle: 0.0,
         },
         style,
+        associations: Vec::new(),
     };
     radial.validate().unwrap();
     assert!(close(radial.value(), 6.0));
@@ -137,6 +142,7 @@ fn dimension_values_graphics_and_editing() {
             axis: LinearAxis::Aligned,
         },
         style,
+        associations: Vec::new(),
     };
     assert!(bad.validate().is_err());
     let bad_angle = Dimension {
@@ -147,6 +153,7 @@ fn dimension_values_graphics_and_editing() {
             radius: 1.0,
         },
         style,
+        associations: Vec::new(),
     };
     assert!(bad_angle.validate().is_err());
 }
@@ -169,6 +176,7 @@ fn annotations_survive_transactions_project_and_undo() {
                         angle: 0.5,
                     },
                     style: DimensionStyle::default(),
+                    associations: Vec::new(),
                 }),
                 default,
             )?;
@@ -205,4 +213,157 @@ fn annotations_survive_transactions_project_and_undo() {
     );
     let _ = Segment::new(pt(0.0, 0.0), pt(1.0, 0.0));
     let _ = distance(pt(0.0, 0.0), pt(1.0, 0.0));
+}
+
+#[test]
+fn associative_dimensions_follow_geometry_and_roundtrip() {
+    use cad_core::{DimensionLink, DimensionLinkRole, NamedDimensionStyle, SnapType};
+    let mut doc = Document::new();
+    let default = doc.default_layer();
+    let line = doc
+        .transact(|tx| {
+            tx.add_entity(
+                Geometry::Line(Segment::new(pt(0.0, 0.0), pt(10.0, 0.0))),
+                default,
+            )
+        })
+        .unwrap();
+    let circle = doc
+        .transact(|tx| {
+            tx.add_entity(
+                Geometry::Circle(cad_core::Circle::new(pt(0.0, 0.0), 5.0).unwrap()),
+                default,
+            )
+        })
+        .unwrap();
+    let line_uuid = doc.entity(line).unwrap().persistent_id();
+    let circle_uuid = doc.entity(circle).unwrap().persistent_id();
+    let dim = doc
+        .transact(|tx| {
+            tx.add_entity(
+                Geometry::Dimension(Dimension {
+                    kind: DimensionKind::Linear {
+                        p1: pt(0.0, 0.0),
+                        p2: pt(10.0, 0.0),
+                        line_point: pt(5.0, 5.0),
+                        axis: LinearAxis::Horizontal,
+                    },
+                    style: DimensionStyle::default(),
+                    associations: vec![
+                        DimensionLink {
+                            entity: line_uuid,
+                            role: DimensionLinkRole::Point1,
+                            snap: Some(SnapType::Endpoint),
+                            point: pt(0.0, 0.0),
+                        },
+                        DimensionLink {
+                            entity: line_uuid,
+                            role: DimensionLinkRole::Point2,
+                            snap: Some(SnapType::Endpoint),
+                            point: pt(10.0, 0.0),
+                        },
+                    ],
+                }),
+                default,
+            )
+        })
+        .unwrap();
+    let radial = doc
+        .transact(|tx| {
+            tx.add_entity(
+                Geometry::Dimension(Dimension {
+                    kind: DimensionKind::Radial {
+                        center: pt(0.0, 0.0),
+                        radius: 5.0,
+                        angle: 0.0,
+                    },
+                    style: DimensionStyle::default(),
+                    associations: vec![DimensionLink {
+                        entity: circle_uuid,
+                        role: DimensionLinkRole::Target,
+                        snap: None,
+                        point: pt(0.0, 0.0),
+                    }],
+                }),
+                default,
+            )
+        })
+        .unwrap();
+
+    // 平移直线 → 线性标注两个测量点自动跟随（保留尺寸线位置）
+    doc.transact(|tx| tx.translate_entity(line, pt(3.0, 4.0) - pt(0.0, 0.0)))
+        .unwrap();
+    let Geometry::Dimension(updated) = doc.entity(dim).unwrap().geometry() else {
+        panic!("dimension missing");
+    };
+    match updated.kind {
+        DimensionKind::Linear {
+            p1, p2, line_point, ..
+        } => {
+            assert!(
+                (p1.x - 3.0).abs() < 1e-9 && (p1.y - 4.0).abs() < 1e-9,
+                "{p1:?}"
+            );
+            assert!(
+                (p2.x - 13.0).abs() < 1e-9 && (p2.y - 4.0).abs() < 1e-9,
+                "{p2:?}"
+            );
+            assert!((line_point.x - 5.0).abs() < 1e-9 && (line_point.y - 5.0).abs() < 1e-9);
+        }
+        other => panic!("unexpected kind: {other:?}"),
+    }
+
+    // 修改圆半径 → 半径标注自动更新
+    doc.transact(|tx| {
+        tx.update_geometry(
+            circle,
+            Geometry::Circle(cad_core::Circle::new(pt(1.0, 1.0), 8.0).unwrap()),
+        )
+    })
+    .unwrap();
+    let Geometry::Dimension(updated_radial) = doc.entity(radial).unwrap().geometry() else {
+        panic!("radial dimension missing");
+    };
+    match updated_radial.kind {
+        DimensionKind::Radial { center, radius, .. } => {
+            assert!((center.x - 1.0).abs() < 1e-9 && (center.y - 1.0).abs() < 1e-9);
+            assert!((radius - 8.0).abs() < 1e-9);
+        }
+        other => panic!("unexpected kind: {other:?}"),
+    }
+
+    // 撤销平移应同时恢复标注
+    doc.undo().unwrap(); // undo circle change
+    doc.undo().unwrap(); // undo translate + dimension sync
+    let Geometry::Dimension(after_undo) = doc.entity(dim).unwrap().geometry() else {
+        panic!("dimension missing");
+    };
+    match after_undo.kind {
+        DimensionKind::Linear { p1, p2, .. } => {
+            assert!((p1.x - 0.0).abs() < 1e-9, "{p1:?}");
+            assert!((p2.x - 10.0).abs() < 1e-9, "{p2:?}");
+        }
+        other => panic!("unexpected kind: {other:?}"),
+    }
+
+    // 命名标注样式持久化
+    doc.transact(|tx| {
+        tx.save_dimension_style(NamedDimensionStyle {
+            name: "ISO-25".to_string(),
+            style: DimensionStyle {
+                text_height: 4.0,
+                arrow_size: 2.5,
+                extension_offset: 1.0,
+                extension_overshoot: 2.0,
+                decimal_places: 3,
+            },
+        })?;
+        tx.set_current_dimension_style("ISO-25")
+    })
+    .unwrap();
+    let loaded = Document::from_project(doc.to_project()).unwrap();
+    let current = loaded.current_dimension_style().unwrap();
+    assert_eq!(current.name, "ISO-25");
+    assert_eq!(current.style.decimal_places, 3);
+    assert_eq!(loaded.to_project(), doc.to_project());
 }

@@ -15,10 +15,14 @@ mod shapes;
 mod transaction;
 
 pub use annotation::{
-    Dimension, DimensionGraphics, DimensionKind, DimensionStyle, LinearAxis, OrdinateAxis, Text,
+    Dimension, DimensionAssociationRecord, DimensionGraphics, DimensionKind, DimensionLink,
+    DimensionLinkRole, DimensionStyle, LinearAxis, NamedDimensionStyle, OrdinateAxis, Text,
     estimate_text_width, text_geometry,
 };
-pub use block::{BlockComponent, BlockData, BlockDefinition, BlockRef};
+pub use block::{
+    AttributeDefinition, BlockAttributeDefinitionRecord, BlockAttributeValue,
+    BlockAttributeValueRecord, BlockComponent, BlockData, BlockDefinition, BlockRef,
+};
 pub use change::{ChangeSet, ChangeSource, EntityChange, LayerChange, Revision};
 pub use compare::{DocumentCompare, compare_documents};
 pub use constraints::{
@@ -40,5 +44,8 @@ pub use modify::{
     join_geometries, offset_geometry, revision_cloud, stretch_geometry, trim_geometry,
 };
 pub use project::{EntityData, EntityStyleData, LayerData, ProjectData};
-pub use shapes::{Hatch, Image, Leader, Spline, Table};
+pub use shapes::{
+    Hatch, HatchPatternRecord, Image, IslandMode, Leader, PdfUnderlayPageRecord, Spline, Table,
+    detect_hatch_islands, point_in_polygon,
+};
 pub use transaction::Transaction;

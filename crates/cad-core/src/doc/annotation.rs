@@ -3,8 +3,10 @@
 use super::entity::Geometry;
 use crate::error::DocumentError;
 use crate::geom::{Aabb, Arc, Point2, Segment, Transform2, Vector2, distance, pt, vec2};
+use crate::snap::SnapType;
 use serde::{Deserialize, Serialize};
 use std::f64::consts::{PI, TAU};
+use uuid::Uuid;
 
 /// 估算单行文字宽度（世界单位）：ASCII 字符约 0.62 × 字高，非 ASCII（中文字符）约 1.0 × 字高。
 pub fn estimate_text_width(content: &str, height: f64) -> f64 {
@@ -140,6 +142,67 @@ impl DimensionStyle {
     }
 }
 
+/// 命名标注样式（存放在文档元数据 / manifest 中）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct NamedDimensionStyle {
+    pub name: String,
+    #[serde(flatten)]
+    pub style: DimensionStyle,
+}
+
+impl NamedDimensionStyle {
+    pub fn standard() -> Self {
+        Self {
+            name: "Standard".to_string(),
+            style: DimensionStyle::default(),
+        }
+    }
+
+    pub fn validate(&self) -> Result<(), DocumentError> {
+        if self.name.trim().is_empty() || self.name.chars().any(|c| c.is_control()) {
+            return Err(DocumentError::InvalidAnnotation(
+                "dimension style name must not be empty",
+            ));
+        }
+        self.style.validate()
+    }
+}
+
+/// 标注关联锚点在标注几何中的角色。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DimensionLinkRole {
+    #[default]
+    Point1,
+    Point2,
+    Vertex,
+    /// 整实体关联（半径 / 直径 / 弧长标注的目标圆或圆弧）。
+    Target,
+}
+
+/// 标注与被标注实体的关联锚点（用于关联标注自动更新）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DimensionLink {
+    /// 被关联实体的持久化 UUID。
+    pub entity: Uuid,
+    /// 锚点在标注几何中的角色。
+    #[serde(default)]
+    pub role: DimensionLinkRole,
+    /// 锚点类型（端点/中点/圆心；None 表示整实体关联，如半径/直径/弧长标注）。
+    #[serde(default)]
+    pub snap: Option<SnapType>,
+    /// 最近一次解析得到的锚点世界坐标。
+    pub point: Point2,
+}
+
+/// 标注关联记录的持久化表示（按标注实体 UUID 关联，存放在文档元数据中）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DimensionAssociationRecord {
+    pub entity: Uuid,
+    #[serde(default)]
+    pub links: Vec<DimensionLink>,
+}
+
 /// 线性标注的测量方向。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LinearAxis {
@@ -205,6 +268,9 @@ pub enum DimensionKind {
 pub struct Dimension {
     pub kind: DimensionKind,
     pub style: DimensionStyle,
+    /// 关联标注锚点（运行时持久化到 manifest，不进入几何二进制载荷）。
+    #[serde(skip)]
+    pub associations: Vec<DimensionLink>,
 }
 
 /// 标注展开后的绘制图元（由核心统一计算，渲染器 / 拾取 / DXF 导出共用）。
@@ -760,6 +826,7 @@ impl Dimension {
         let dim = Self {
             kind,
             style: self.style,
+            associations: self.associations.clone(),
         };
         dim.validate().ok()?;
         Some(dim)
@@ -844,7 +911,11 @@ impl Dimension {
                 axis,
             },
         };
-        let dim = Self { kind, style };
+        let dim = Self {
+            kind,
+            style,
+            associations: Vec::new(),
+        };
         dim.validate().ok()?;
         Some(dim)
     }

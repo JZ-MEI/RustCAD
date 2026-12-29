@@ -26,6 +26,24 @@ pub(crate) struct BlockCreateDialog {
     pub error: Option<String>,
 }
 
+#[derive(Clone)]
+pub(crate) struct BlockAttributeDraft {
+    pub tag: String,
+    pub prompt: String,
+    pub default_value: String,
+    pub x: f64,
+    pub y: f64,
+    pub height: f64,
+    pub visible: bool,
+}
+
+pub(crate) struct BlockAttributeDialogState {
+    pub block: uuid::Uuid,
+    pub block_name: String,
+    pub attrs: Vec<BlockAttributeDraft>,
+    pub error: Option<String>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ArrayMode {
     Rectangular,
@@ -79,6 +97,77 @@ pub(crate) struct TableDialogState {
     pub error: Option<String>,
 }
 
+/// 按新行列数重排单元格，保留交集区域内容（按行列坐标迁移）。
+fn resize_table_cells(
+    cells: &mut Vec<String>,
+    old_rows: usize,
+    old_cols: usize,
+    new_rows: usize,
+    new_cols: usize,
+) {
+    let old_cells = cells.clone();
+    cells.clear();
+    cells.resize(new_rows * new_cols, String::new());
+    for row in 0..new_rows.min(old_rows) {
+        for col in 0..new_cols.min(old_cols) {
+            let old_index = row * old_cols + col;
+            if let Some(value) = old_cells.get(old_index) {
+                cells[row * new_cols + col] = value.clone();
+            }
+        }
+    }
+}
+
+fn append_table_row(dialog: &mut TableDialogState) {
+    if dialog.rows >= 50 {
+        return;
+    }
+    dialog.rows += 1;
+    dialog
+        .cells
+        .resize(dialog.rows * dialog.cols, String::new());
+}
+
+fn remove_table_row(dialog: &mut TableDialogState) {
+    if dialog.rows <= 1 {
+        return;
+    }
+    dialog.rows -= 1;
+    dialog.cells.truncate(dialog.rows * dialog.cols);
+}
+
+fn append_table_col(dialog: &mut TableDialogState) {
+    if dialog.cols >= 50 {
+        return;
+    }
+    let old_rows = dialog.rows;
+    let old_cols = dialog.cols;
+    resize_table_cells(
+        &mut dialog.cells,
+        old_rows,
+        old_cols,
+        old_rows,
+        old_cols + 1,
+    );
+    dialog.cols += 1;
+}
+
+fn remove_table_col(dialog: &mut TableDialogState) {
+    if dialog.cols <= 1 {
+        return;
+    }
+    let old_rows = dialog.rows;
+    let old_cols = dialog.cols;
+    resize_table_cells(
+        &mut dialog.cells,
+        old_rows,
+        old_cols,
+        old_rows,
+        old_cols - 1,
+    );
+    dialog.cols -= 1;
+}
+
 pub(crate) struct LayoutEditorState {
     pub selected: Option<usize>,
     pub draft: Option<cad_core::Layout>,
@@ -122,6 +211,7 @@ pub(crate) struct MarkupInputState {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StyleKind {
     Text,
+    Dimension,
     Leader,
     Table,
 }
@@ -129,6 +219,7 @@ pub(crate) enum StyleKind {
 pub(crate) struct StyleManagerState {
     pub kind: StyleKind,
     pub name: String,
+    pub font_family: String,
     pub height: f64,
     pub width_factor: f64,
     pub oblique_angle: f64,
@@ -136,6 +227,9 @@ pub(crate) struct StyleManagerState {
     pub row_height: f64,
     pub col_width: f64,
     pub table_text_height: f64,
+    pub dimension_ext_offset: f64,
+    pub dimension_ext_overshoot: f64,
+    pub dimension_decimals: u8,
     pub error: Option<String>,
 }
 
@@ -144,6 +238,7 @@ impl StyleManagerState {
         Self {
             kind,
             name: String::new(),
+            font_family: String::new(),
             height: 0.0,
             width_factor: 1.0,
             oblique_angle: 0.0,
@@ -151,6 +246,9 @@ impl StyleManagerState {
             row_height: 8.0,
             col_width: 30.0,
             table_text_height: 3.5,
+            dimension_ext_offset: 3.0,
+            dimension_ext_overshoot: 4.0,
+            dimension_decimals: 2,
             error: None,
         }
     }
@@ -200,6 +298,7 @@ enum Act {
     OpenStyleManager(StyleKind),
     OpenXrefs,
     AttachImage,
+    AttachPdfUnderlay,
     OpenLayouts,
     OpenSheets,
     BatchPublish,
@@ -1473,7 +1572,7 @@ impl CadApp {
                                                 }
                                             }
                                         });
-                                        ribbon_group(ui, "参照", 2, |ui| {
+                                        ribbon_group(ui, "参照", 3, |ui| {
                                             for (icon, label, hint, act) in [
                                                 (
                                                     Icon::Xref,
@@ -1486,6 +1585,12 @@ impl CadApp {
                                                     "附着图像",
                                                     "IMAGEATTACH 附着光栅图像 (IAT)",
                                                     Act::AttachImage,
+                                                ),
+                                                (
+                                                    Icon::Image,
+                                                    "PDF 底图",
+                                                    "PDFATTACH 附着 PDF 页面作为底图",
+                                                    Act::AttachPdfUnderlay,
                                                 ),
                                             ] {
                                                 if ribbon_tool(ui, icon, label, false, true)
@@ -1824,24 +1929,13 @@ impl CadApp {
                                             }
                                         });
                                         ribbon_group(ui, "样式", 4, |ui| {
-                                            if ribbon_tool(
-                                                ui,
-                                                Icon::Dim,
-                                                "标注样式",
-                                                false,
-                                                true,
-                                            )
-                                            .on_hover_text(
-                                                "选中标注后可在右侧特性面板编辑标注样式",
-                                            )
-                                            .clicked()
-                                            {
-                                                self.toast_message(
-                                                    ctx,
-                                                    "标注样式可在选中标注后于右侧特性面板中编辑",
-                                                );
-                                            }
                                             for (icon, label, hint, kind) in [
+                                                (
+                                                    Icon::Dim,
+                                                    "标注样式",
+                                                    "DIMSTYLE 标注样式管理器",
+                                                    StyleKind::Dimension,
+                                                ),
                                                 (
                                                     Icon::Text,
                                                     "文字样式",
@@ -3507,15 +3601,136 @@ impl CadApp {
                                     );
                                 }
                                 Geometry::Block(block_ref) => {
-                                    let name = self
+                                    let (name, definitions) = self
                                         .doc
                                         .block_by_uuid(block_ref.block)
-                                        .map(|b| b.name().to_string())
-                                        .unwrap_or_else(|| "未知块".to_string());
+                                        .map(|b| (b.name().to_string(), b.attributes().to_vec()))
+                                        .unwrap_or_else(|| ("未知块".to_string(), Vec::new()));
                                     plain_row(ui, "块名", &name);
                                     let pos = block_ref.insertion_point();
                                     plain_mono_row(ui, "插入 X", &format!("{:.3}", pos.x));
                                     plain_mono_row(ui, "插入 Y", &format!("{:.3}", pos.y));
+                                    ui.horizontal(|ui| {
+                                        if ui
+                                            .small_button("编辑属性定义…")
+                                            .on_hover_text("添加/编辑块属性定义（ATTDEF）")
+                                            .clicked()
+                                        {
+                                            self.block_attr_dialog =
+                                                Some(BlockAttributeDialogState {
+                                                    block: block_ref.block,
+                                                    block_name: name.clone(),
+                                                    attrs: definitions
+                                                        .iter()
+                                                        .map(|attr| BlockAttributeDraft {
+                                                            tag: attr.tag.clone(),
+                                                            prompt: attr.prompt.clone(),
+                                                            default_value: attr
+                                                                .default_value
+                                                                .clone(),
+                                                            x: attr.position.x,
+                                                            y: attr.position.y,
+                                                            height: attr.height,
+                                                            visible: attr.visible,
+                                                        })
+                                                        .collect(),
+                                                    error: None,
+                                                });
+                                        }
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "{} 个属性",
+                                                definitions.len()
+                                            ))
+                                            .size(10.0)
+                                            .color(crate::settings::text_dim()),
+                                        );
+                                    });
+                                    if !definitions.is_empty() {
+                                        ui.label(
+                                            egui::RichText::new("块属性值（ATTRIB）")
+                                                .size(10.5)
+                                                .color(crate::settings::text_dim()),
+                                        );
+                                    }
+                                    for attribute in &definitions {
+                                        let tag = attribute.tag.clone();
+                                        let current_value = block_ref
+                                            .attribute_value(&tag)
+                                            .unwrap_or(&attribute.default_value)
+                                            .to_string();
+                                        let label = if attribute.prompt.trim().is_empty() {
+                                            tag.clone()
+                                        } else {
+                                            format!("{} ({})", attribute.prompt.trim(), tag)
+                                        };
+                                        value_row(ui, &label, |ui| {
+                                            let matches_edit =
+                                                |edit: &Option<(EntityId, String, String)>| {
+                                                    edit.as_ref().is_some_and(
+                                                        |(id, edit_tag, _)| {
+                                                            *id == ids[0] && edit_tag == &tag
+                                                        },
+                                                    )
+                                                };
+                                            let was_editing = matches_edit(&self.block_attr_edit);
+                                            let mut buffer = self
+                                                .block_attr_edit
+                                                .take()
+                                                .filter(|(id, edit_tag, _)| {
+                                                    *id == ids[0] && edit_tag == &tag
+                                                })
+                                                .map(|(_, _, b)| b)
+                                                .unwrap_or_else(|| current_value.clone());
+                                            let response = ui.add(
+                                                egui::TextEdit::singleline(&mut buffer)
+                                                    .frame(false)
+                                                    .desired_width(ui.available_width())
+                                                    .font(FontId::monospace(11.0))
+                                                    .text_color(crate::settings::text_primary()),
+                                            );
+                                            let enter = response.has_focus()
+                                                && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                                            let escape = response.has_focus()
+                                                && ui.input(|i| i.key_pressed(egui::Key::Escape));
+                                            if escape {
+                                            } else if enter
+                                                || (was_editing && response.lost_focus())
+                                            {
+                                                if buffer != current_value {
+                                                    if let Err(error) = self.doc.transact(|tx| {
+                                                        tx.set_block_attribute_value(
+                                                            ids[0],
+                                                            &tag,
+                                                            buffer.clone(),
+                                                        )
+                                                    }) {
+                                                        self.status =
+                                                            format!("修改块属性失败: {error}");
+                                                    }
+                                                }
+                                            } else if response.has_focus() {
+                                                self.block_attr_edit =
+                                                    Some((ids[0], tag.clone(), buffer));
+                                            }
+                                        });
+                                    }
+                                    if !block_ref.attributes.is_empty()
+                                        && ui.small_button("清除属性覆盖值").clicked()
+                                    {
+                                        if let Err(error) = self.doc.transact(|tx| {
+                                            tx.update_geometry(
+                                                ids[0],
+                                                Geometry::Block(BlockRef {
+                                                    block: block_ref.block,
+                                                    transform: block_ref.transform,
+                                                    attributes: Vec::new(),
+                                                }),
+                                            )
+                                        }) {
+                                            self.status = format!("清除块属性失败: {error}");
+                                        }
+                                    }
                                 }
                                 Geometry::Point(point) => {
                                     plain_mono_row(ui, "X", &format!("{:.3}", point.x));
@@ -3662,6 +3877,73 @@ impl CadApp {
                                     }
                                 }
                                 Geometry::Hatch(hatch) => {
+                                    let pattern_label = |name: &str| -> &'static str {
+                                        match name.to_ascii_uppercase().as_str() {
+                                            "" => "传统平行线/交叉线",
+                                            "ANSI31" => "ANSI31 斜线",
+                                            "ANSI32" => "ANSI32 双线",
+                                            "ANSI33" => "ANSI33 交叉斜线",
+                                            "ANSI37" => "ANSI37 交叉网格",
+                                            "ANSI38" => "ANSI38 三线网",
+                                            "CROSS" => "CROSS 十字",
+                                            "NET" => "NET 密网",
+                                            "HONEYCOMB" | "HEX" => "HONEYCOMB 蜂窝",
+                                            "TRIPLE" => "TRIPLE 三向网",
+                                            "DIAGONAL" => "DIAGONAL 对角线",
+                                            "HORIZONTAL" => "HORIZONTAL 水平线",
+                                            "VERTICAL" => "VERTICAL 竖直线",
+                                            _ => "自定义图案",
+                                        }
+                                    };
+                                    value_row(ui, "图案", |ui| {
+                                        let current = hatch.pattern.clone();
+                                        egui::ComboBox::from_id_salt("hatch_pattern_combo")
+                                            .selected_text(pattern_label(&current))
+                                            .width(140.0)
+                                            .show_ui(ui, |ui| {
+                                                for (name, label) in [
+                                                    ("", "传统平行线/交叉线"),
+                                                    ("ANSI31", "ANSI31 斜线"),
+                                                    ("ANSI32", "ANSI32 双线"),
+                                                    ("ANSI33", "ANSI33 交叉斜线"),
+                                                    ("ANSI37", "ANSI37 交叉网格"),
+                                                    ("ANSI38", "ANSI38 三线网"),
+                                                    ("CROSS", "CROSS 十字"),
+                                                    ("NET", "NET 密网"),
+                                                    ("HONEYCOMB", "HONEYCOMB 蜂窝"),
+                                                    ("TRIPLE", "TRIPLE 三向网"),
+                                                    ("DIAGONAL", "DIAGONAL 对角线"),
+                                                    ("HORIZONTAL", "HORIZONTAL 水平线"),
+                                                    ("VERTICAL", "VERTICAL 竖直线"),
+                                                ] {
+                                                    let selected =
+                                                        current.eq_ignore_ascii_case(name);
+                                                    if ui
+                                                        .selectable_label(selected, label)
+                                                        .clicked()
+                                                        && !selected
+                                                    {
+                                                        let mut next = hatch.clone();
+                                                        next.pattern = name.to_string();
+                                                        // 命名图案使用标准方向，角度归零；传统模式保留原角度
+                                                        if !name.is_empty() {
+                                                            next.angle = 0.0;
+                                                        }
+                                                        if let Err(error) =
+                                                            self.doc.transact(|tx| {
+                                                                tx.update_geometry(
+                                                                    ids[0],
+                                                                    Geometry::Hatch(next),
+                                                                )
+                                                            })
+                                                        {
+                                                            self.status =
+                                                                format!("修改填充失败: {error}");
+                                                        }
+                                                    }
+                                                }
+                                            });
+                                    });
                                     value_row(ui, "角度(°)", |ui| {
                                         let mut deg = hatch.angle.to_degrees();
                                         if ui
@@ -3700,18 +3982,63 @@ impl CadApp {
                                             }
                                         }
                                     });
-                                    value_row(ui, "交叉线", |ui| {
-                                        let mut double = hatch.double;
-                                        if ui.checkbox(&mut double, "").changed() {
-                                            let mut next = hatch.clone();
-                                            next.double = double;
-                                            if let Err(error) = self.doc.transact(|tx| {
-                                                tx.update_geometry(ids[0], Geometry::Hatch(next))
-                                            }) {
-                                                self.status = format!("修改填充失败: {error}");
+                                    if hatch.pattern.is_empty() {
+                                        value_row(ui, "交叉线", |ui| {
+                                            let mut double = hatch.double;
+                                            if ui.checkbox(&mut double, "").changed() {
+                                                let mut next = hatch.clone();
+                                                next.double = double;
+                                                if let Err(error) = self.doc.transact(|tx| {
+                                                    tx.update_geometry(
+                                                        ids[0],
+                                                        Geometry::Hatch(next),
+                                                    )
+                                                }) {
+                                                    self.status = format!("修改填充失败: {error}");
+                                                }
                                             }
-                                        }
+                                        });
+                                    }
+                                    value_row(ui, "孤岛模式", |ui| {
+                                        let current = hatch.island_mode;
+                                        egui::ComboBox::from_id_salt("hatch_island_mode")
+                                            .selected_text(current.label())
+                                            .width(160.0)
+                                            .show_ui(ui, |ui| {
+                                                for mode in cad_core::IslandMode::ALL {
+                                                    if ui
+                                                        .selectable_label(
+                                                            current == mode,
+                                                            mode.label(),
+                                                        )
+                                                        .clicked()
+                                                        && current != mode
+                                                    {
+                                                        let mut next = hatch.clone();
+                                                        next.island_mode = mode;
+                                                        if let Err(error) =
+                                                            self.doc.transact(|tx| {
+                                                                tx.update_geometry(
+                                                                    ids[0],
+                                                                    Geometry::Hatch(next),
+                                                                )
+                                                            })
+                                                        {
+                                                            self.status =
+                                                                format!("修改填充失败: {error}");
+                                                        }
+                                                    }
+                                                }
+                                            });
                                     });
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "检测到 {} 个内部孤岛边界（新建填充时自动识别）",
+                                            hatch.islands.len()
+                                        ))
+                                        .size(9.5)
+                                        .color(crate::settings::text_dim()),
+                                    );
                                 }
                                 Geometry::Image(image) => {
                                     let short_path = image
@@ -3720,6 +4047,46 @@ impl CadApp {
                                         .next()
                                         .unwrap_or(&image.path);
                                     plain_row(ui, "文件", short_path);
+                                    if image.is_pdf_underlay() {
+                                        plain_row(ui, "类型", "PDF 底图");
+                                        if !std::path::Path::new(&image.path).exists() {
+                                            ui.label(
+                                                egui::RichText::new("底图文件缺失或无法访问")
+                                                    .size(10.0)
+                                                    .color(crate::settings::warn_color()),
+                                            );
+                                        }
+                                        let page_count = cad_render::pdf_page_info(
+                                            &image.path,
+                                            image.pdf_page_index(),
+                                        )
+                                        .map(|info| info.page_count)
+                                        .unwrap_or(0);
+                                        value_row(ui, "页码", |ui| {
+                                            let mut page_no = image.pdf_page_index() as i64 + 1;
+                                            let max_page = page_count.max(1) as i64;
+                                            if ui
+                                                .add(
+                                                    egui::DragValue::new(&mut page_no)
+                                                        .speed(0.25)
+                                                        .range(1..=max_page),
+                                                )
+                                                .changed()
+                                            {
+                                                let mut next = image.clone();
+                                                next.pdf_page = Some((page_no.max(1) - 1) as u32);
+                                                if let Err(error) = self.doc.transact(|tx| {
+                                                    tx.update_geometry(
+                                                        ids[0],
+                                                        Geometry::Image(next),
+                                                    )
+                                                }) {
+                                                    self.status =
+                                                        format!("修改 PDF 页码失败: {error}");
+                                                }
+                                            }
+                                        });
+                                    }
                                     value_row(ui, "宽度", |ui| {
                                         let mut width = image.width;
                                         if ui
@@ -3815,7 +4182,32 @@ impl CadApp {
                     .inner_margin(egui::Margin::symmetric(11, 3))
                     .show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 4.0;
-                        plain_row(ui, "样式", "ISO-25");
+                        let style_name = self
+                            .doc
+                            .dimension_styles()
+                            .iter()
+                            .find(|entry| entry.style == dimension.style)
+                            .map(|entry| entry.name.clone())
+                            .unwrap_or_else(|| "自定义".to_string());
+                        plain_row(ui, "样式", &style_name);
+                        if !dimension.associations.is_empty() {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new(format!(
+                                        "关联标注（{} 个锚点）",
+                                        dimension.associations.len()
+                                    ))
+                                    .size(10.5),
+                                );
+                                if ui.small_button("取消关联").clicked() {
+                                    if let Err(error) = self.doc.transact(|tx| {
+                                        tx.set_dimension_associations(ids[0], Vec::new())
+                                    }) {
+                                        self.status = format!("取消关联失败: {error}");
+                                    }
+                                }
+                            });
+                        }
                         value_row(ui, "精度", |ui| {
                             let mut decimals = dimension.style.decimal_places;
                             if ui
@@ -3827,6 +4219,7 @@ impl CadApp {
                                 let new_geometry = Geometry::Dimension(Dimension {
                                     kind: dimension.kind,
                                     style,
+                                    associations: dimension.associations.clone(),
                                 });
                                 if let Err(error) = self
                                     .doc
@@ -3851,6 +4244,7 @@ impl CadApp {
                                 let new_geometry = Geometry::Dimension(Dimension {
                                     kind: dimension.kind,
                                     style,
+                                    associations: dimension.associations.clone(),
                                 });
                                 if let Err(error) = self
                                     .doc
@@ -3875,6 +4269,7 @@ impl CadApp {
                                 let new_geometry = Geometry::Dimension(Dimension {
                                     kind: dimension.kind,
                                     style,
+                                    associations: dimension.associations.clone(),
                                 });
                                 if let Err(error) = self
                                     .doc
@@ -3891,6 +4286,12 @@ impl CadApp {
             Some(Geometry::Text(_) | Geometry::Leader(_))
         ) {
             self.text_edit = None;
+        }
+        if !matches!(
+            single.as_ref().map(|entity| entity.geometry()),
+            Some(Geometry::Block(_))
+        ) {
+            self.block_attr_edit = None;
         }
     }
 
@@ -5760,6 +6161,152 @@ impl CadApp {
             }
         }
 
+        // ---------- 块属性定义对话框 ----------
+        if self.block_attr_dialog.is_some() {
+            let mut submit = false;
+            let mut cancel = false;
+            let mut add = false;
+            let mut remove_index: Option<usize> = None;
+            if let Some(dialog) = self.block_attr_dialog.as_mut() {
+                egui::Window::new("块属性定义")
+                    .collapsible(false)
+                    .resizable(true)
+                    .default_width(520.0)
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ctx, |ui| {
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "块「{}」的属性定义（ATTDEF）",
+                                dialog.block_name
+                            ))
+                            .size(11.0)
+                            .color(crate::settings::text_dim()),
+                        );
+                        ui.separator();
+                        egui::ScrollArea::vertical()
+                            .max_height(320.0)
+                            .show(ui, |ui| {
+                                for (index, attr) in dialog.attrs.iter_mut().enumerate() {
+                                    ui.group(|ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label("标签");
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut attr.tag)
+                                                    .desired_width(100.0),
+                                            );
+                                            ui.label("提示");
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut attr.prompt)
+                                                    .desired_width(120.0),
+                                            );
+                                            if ui.small_button("删除").clicked() {
+                                                remove_index = Some(index);
+                                            }
+                                        });
+                                        ui.horizontal(|ui| {
+                                            ui.label("默认值");
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut attr.default_value)
+                                                    .desired_width(150.0),
+                                            );
+                                            ui.checkbox(&mut attr.visible, "可见");
+                                        });
+                                        ui.horizontal(|ui| {
+                                            ui.label("位置 X");
+                                            ui.add(
+                                                egui::DragValue::new(&mut attr.x)
+                                                    .speed(0.5)
+                                                    .range(-1.0e9..=1.0e9),
+                                            );
+                                            ui.label("Y");
+                                            ui.add(
+                                                egui::DragValue::new(&mut attr.y)
+                                                    .speed(0.5)
+                                                    .range(-1.0e9..=1.0e9),
+                                            );
+                                            ui.label("字高");
+                                            ui.add(
+                                                egui::DragValue::new(&mut attr.height)
+                                                    .speed(0.1)
+                                                    .range(0.01..=1.0e9),
+                                            );
+                                        });
+                                    });
+                                }
+                            });
+                        if let Some(error) = &dialog.error {
+                            ui.colored_label(crate::settings::warn_color(), error);
+                        }
+                        ui.separator();
+                        ui.horizontal(|ui| {
+                            if ui.button("添加属性").clicked() {
+                                add = true;
+                            }
+                            if ui.button("保存").clicked() {
+                                submit = true;
+                            }
+                            if ui.button("取消").clicked() {
+                                cancel = true;
+                            }
+                        });
+                    });
+            }
+            if let Some(index) = remove_index {
+                if let Some(dialog) = self.block_attr_dialog.as_mut() {
+                    if index < dialog.attrs.len() {
+                        dialog.attrs.remove(index);
+                    }
+                }
+            }
+            if add {
+                if let Some(dialog) = self.block_attr_dialog.as_mut() {
+                    dialog.attrs.push(BlockAttributeDraft {
+                        tag: format!("TAG{}", dialog.attrs.len() + 1),
+                        prompt: String::new(),
+                        default_value: String::new(),
+                        x: 0.0,
+                        y: 0.0,
+                        height: 2.5,
+                        visible: true,
+                    });
+                }
+            }
+            if cancel {
+                self.block_attr_dialog = None;
+            } else if submit {
+                if let Some(mut dialog) = self.block_attr_dialog.take() {
+                    let attributes: Vec<cad_core::AttributeDefinition> = dialog
+                        .attrs
+                        .iter()
+                        .map(|attr| cad_core::AttributeDefinition {
+                            tag: attr.tag.trim().to_string(),
+                            prompt: attr.prompt.trim().to_string(),
+                            default_value: attr.default_value.clone(),
+                            position: cad_core::pt(attr.x, attr.y),
+                            height: attr.height,
+                            visible: attr.visible,
+                        })
+                        .collect();
+                    let block = dialog.block;
+                    match self.doc.transact(|tx| {
+                        tx.set_block_definition_attributes(block, attributes.clone())
+                    }) {
+                        Ok(()) => {
+                            self.status = format!(
+                                "已保存块「{}」的 {} 个属性定义",
+                                dialog.block_name,
+                                attributes.len()
+                            );
+                        }
+                        Err(error) => {
+                            dialog.error = Some(format!("保存失败: {error}"));
+                            self.block_attr_dialog = Some(dialog);
+                        }
+                    }
+                }
+            }
+        }
+
         // ---------- 插入块对话框 ----------
         if self.block_insert_dialog {
             let mut blocks: Vec<(String, usize)> = self
@@ -5822,6 +6369,7 @@ impl CadApp {
             let cache = self.print_preview_cache.take();
             let mut close = false;
             let mut export = false;
+            let mut export_layouts = false;
             let mut print_now = false;
             egui::Window::new("打印预览")
                 .collapsible(false)
@@ -5836,7 +6384,7 @@ impl CadApp {
                             .unwrap_or(0);
                         ui.label(
                             egui::RichText::new(format!(
-                                "{} {} · 边距 {:.1} mm · {} 个几何（PDF 中非 ASCII 文字替换为 ?）",
+                                "{} {} · 边距 {:.1} mm · {} 个几何（PDF 矢量文字/中文转曲）",
                                 self.print_setup.paper.label(),
                                 if self.print_setup.landscape {
                                     "横向"
@@ -5854,6 +6402,14 @@ impl CadApp {
                         }
                         if ui.button("输出 PDF…").clicked() {
                             export = true;
+                        }
+                        if !self.doc.layouts().is_empty()
+                            && ui
+                                .button("按布局输出多页 PDF…")
+                                .on_hover_text("每个布局输出一页，按视口范围裁剪并映射比例")
+                                .clicked()
+                        {
+                            export_layouts = true;
                         }
                         if ui.button("页面设置…").clicked() {
                             self.page_setup_dialog = true;
@@ -5922,6 +6478,24 @@ impl CadApp {
                 {
                     match crate::print::write_pdf_file(&self.doc, &self.print_setup, &path) {
                         Ok(()) => self.status = format!("已输出 PDF: {}", path.display()),
+                        Err(error) => self.status = error,
+                    }
+                }
+            }
+            if export_layouts {
+                if let Some(path) = rfd::FileDialog::new()
+                    .set_file_name("rustcad-layouts.pdf")
+                    .add_filter("PDF", &["pdf"])
+                    .save_file()
+                {
+                    match crate::print::write_layouts_pdf_file(&self.doc, &path) {
+                        Ok(()) => {
+                            self.status = format!(
+                                "已按 {} 个布局输出多页 PDF: {}",
+                                self.doc.layouts().len(),
+                                path.display()
+                            )
+                        }
                         Err(error) => self.status = error,
                     }
                 }
@@ -6706,6 +7280,12 @@ impl CadApp {
                 .iter()
                 .map(|style| style.name.clone())
                 .collect();
+            let dimension_styles: Vec<String> = self
+                .doc
+                .dimension_styles()
+                .iter()
+                .map(|style| style.name.clone())
+                .collect();
             let leader_styles: Vec<String> = self
                 .doc
                 .leader_styles()
@@ -6721,6 +7301,11 @@ impl CadApp {
             let current_text = self
                 .doc
                 .current_text_style()
+                .map(|style| style.name.clone())
+                .unwrap_or_default();
+            let current_dimension = self
+                .doc
+                .current_dimension_style()
                 .map(|style| style.name.clone())
                 .unwrap_or_default();
             let current_leader = self
@@ -6749,6 +7334,7 @@ impl CadApp {
                         ui.horizontal(|ui| {
                             for (kind, label) in [
                                 (StyleKind::Text, "文字样式"),
+                                (StyleKind::Dimension, "标注样式"),
                                 (StyleKind::Leader, "多重引线样式"),
                                 (StyleKind::Table, "表格样式"),
                             ] {
@@ -6760,6 +7346,7 @@ impl CadApp {
                         ui.separator();
                         let (names, current): (&[String], &str) = match state.kind {
                             StyleKind::Text => (&text_styles, &current_text),
+                            StyleKind::Dimension => (&dimension_styles, &current_dimension),
                             StyleKind::Leader => (&leader_styles, &current_leader),
                             StyleKind::Table => (&table_styles, &current_table),
                         };
@@ -6786,6 +7373,16 @@ impl CadApp {
                         match state.kind {
                             StyleKind::Text => {
                                 ui.horizontal(|ui| {
+                                    ui.label("字体族（留空=系统默认）");
+                                    ui.add(
+                                        egui::TextEdit::singleline(&mut state.font_family)
+                                            .desired_width(170.0)
+                                            .hint_text(
+                                                "例如 Microsoft YaHei / SimSun / DejaVu Sans",
+                                            ),
+                                    );
+                                });
+                                ui.horizontal(|ui| {
                                     ui.label("字高（0=自适应）");
                                     ui.add(
                                         egui::DragValue::new(&mut state.height)
@@ -6807,6 +7404,48 @@ impl CadApp {
                                         egui::DragValue::new(&mut state.oblique_angle)
                                             .speed(1.0)
                                             .range(-89.0..=89.0),
+                                    );
+                                });
+                            }
+                            StyleKind::Dimension => {
+                                ui.horizontal(|ui| {
+                                    ui.label("文字高度");
+                                    ui.add(
+                                        egui::DragValue::new(&mut state.height)
+                                            .speed(0.1)
+                                            .range(0.01..=1.0e9),
+                                    );
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("箭头大小");
+                                    ui.add(
+                                        egui::DragValue::new(&mut state.arrow_size)
+                                            .speed(0.1)
+                                            .range(0.0..=1.0e9),
+                                    );
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("界线偏移");
+                                    ui.add(
+                                        egui::DragValue::new(&mut state.dimension_ext_offset)
+                                            .speed(0.1)
+                                            .range(0.0..=1.0e9),
+                                    );
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("界线超出");
+                                    ui.add(
+                                        egui::DragValue::new(&mut state.dimension_ext_overshoot)
+                                            .speed(0.1)
+                                            .range(0.0..=1.0e9),
+                                    );
+                                });
+                                ui.horizontal(|ui| {
+                                    ui.label("小数位数");
+                                    ui.add(
+                                        egui::DragValue::new(&mut state.dimension_decimals)
+                                            .speed(0.05)
+                                            .range(0..=6),
                                     );
                                 });
                             }
@@ -6895,9 +7534,22 @@ impl CadApp {
                         StyleKind::Text => self.doc.transact(|tx| {
                             tx.save_text_style(cad_core::TextStyle {
                                 name: name.clone(),
+                                font_family: state.font_family.trim().to_string(),
                                 height: state.height,
                                 width_factor: state.width_factor,
                                 oblique_angle: state.oblique_angle,
+                            })
+                        }),
+                        StyleKind::Dimension => self.doc.transact(|tx| {
+                            tx.save_dimension_style(cad_core::NamedDimensionStyle {
+                                name: name.clone(),
+                                style: cad_core::DimensionStyle {
+                                    text_height: state.height,
+                                    arrow_size: state.arrow_size,
+                                    extension_offset: state.dimension_ext_offset,
+                                    extension_overshoot: state.dimension_ext_overshoot,
+                                    decimal_places: state.dimension_decimals,
+                                },
                             })
                         }),
                         StyleKind::Leader => self.doc.transact(|tx| {
@@ -6929,6 +7581,9 @@ impl CadApp {
                     let name = state.name.trim().to_string();
                     let result = match state.kind {
                         StyleKind::Text => self.doc.transact(|tx| tx.set_current_text_style(&name)),
+                        StyleKind::Dimension => self
+                            .doc
+                            .transact(|tx| tx.set_current_dimension_style(&name)),
                         StyleKind::Leader => {
                             self.doc.transact(|tx| tx.set_current_leader_style(&name))
                         }
@@ -6948,6 +7603,9 @@ impl CadApp {
                     let name = state.name.trim().to_string();
                     let result = match state.kind {
                         StyleKind::Text => self.doc.transact(|tx| tx.remove_text_style(&name)),
+                        StyleKind::Dimension => {
+                            self.doc.transact(|tx| tx.remove_dimension_style(&name))
+                        }
                         StyleKind::Leader => self.doc.transact(|tx| tx.remove_leader_style(&name)),
                         StyleKind::Table => self.doc.transact(|tx| tx.remove_table_style(&name)),
                     };
@@ -6977,7 +7635,7 @@ impl CadApp {
                     .resizable(false)
                     .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                     .show(ctx, |ui| {
-                        ui.horizontal(|ui| {
+                        ui.horizontal_wrapped(|ui| {
                             ui.label("行数");
                             let old_rows = dialog.rows;
                             let old_cols = dialog.cols;
@@ -6989,16 +7647,41 @@ impl CadApp {
                                 .add(egui::DragValue::new(&mut dialog.cols).range(1..=50))
                                 .changed();
                             if rows_changed || cols_changed {
-                                let old_cells = dialog.cells.clone();
-                                dialog
-                                    .cells
-                                    .resize(dialog.rows * dialog.cols, String::new());
-                                for row in 0..dialog.rows.min(old_rows) {
-                                    for col in 0..dialog.cols.min(old_cols) {
-                                        dialog.cells[row * dialog.cols + col] =
-                                            old_cells[row * old_cols + col].clone();
-                                    }
-                                }
+                                resize_table_cells(
+                                    &mut dialog.cells,
+                                    old_rows,
+                                    old_cols,
+                                    dialog.rows,
+                                    dialog.cols,
+                                );
+                            }
+                            if ui
+                                .small_button("＋行")
+                                .on_hover_text("末尾增加一行")
+                                .clicked()
+                            {
+                                append_table_row(dialog);
+                            }
+                            if ui
+                                .small_button("－行")
+                                .on_hover_text("删除最后一行")
+                                .clicked()
+                            {
+                                remove_table_row(dialog);
+                            }
+                            if ui
+                                .small_button("＋列")
+                                .on_hover_text("末尾增加一列")
+                                .clicked()
+                            {
+                                append_table_col(dialog);
+                            }
+                            if ui
+                                .small_button("－列")
+                                .on_hover_text("删除最后一列")
+                                .clicked()
+                            {
+                                remove_table_col(dialog);
                             }
                         });
                         ui.horizontal(|ui| {
@@ -8179,6 +8862,16 @@ impl CadApp {
                     state.oblique_angle = style.oblique_angle;
                 }
             }
+            StyleKind::Dimension => {
+                if let Some(entry) = self.doc.current_dimension_style().cloned() {
+                    state.name = entry.name;
+                    state.height = entry.style.text_height;
+                    state.arrow_size = entry.style.arrow_size;
+                    state.dimension_ext_offset = entry.style.extension_offset;
+                    state.dimension_ext_overshoot = entry.style.extension_overshoot;
+                    state.dimension_decimals = entry.style.decimal_places;
+                }
+            }
             StyleKind::Leader => {
                 if let Some(style) = self.doc.current_leader_style().cloned() {
                     state.name = style.name;
@@ -8213,9 +8906,29 @@ impl CadApp {
                 if let Some(style) = loaded {
                     if let Some(state) = self.style_manager.as_mut() {
                         state.name = style.name;
+                        state.font_family = style.font_family;
                         state.height = style.height;
                         state.width_factor = style.width_factor;
                         state.oblique_angle = style.oblique_angle;
+                        state.error = None;
+                    }
+                }
+            }
+            StyleKind::Dimension => {
+                let loaded = self
+                    .doc
+                    .dimension_styles()
+                    .iter()
+                    .find(|s| s.name.eq_ignore_ascii_case(name))
+                    .cloned();
+                if let Some(entry) = loaded {
+                    if let Some(state) = self.style_manager.as_mut() {
+                        state.name = entry.name;
+                        state.height = entry.style.text_height;
+                        state.arrow_size = entry.style.arrow_size;
+                        state.dimension_ext_offset = entry.style.extension_offset;
+                        state.dimension_ext_overshoot = entry.style.extension_overshoot;
+                        state.dimension_decimals = entry.style.decimal_places;
                         state.error = None;
                     }
                 }
@@ -8811,7 +9524,12 @@ impl CadApp {
                     .add_filter("PDF", &["pdf"])
                     .save_file()
                 {
-                    match crate::print::write_pdf_file(&self.doc, &self.print_setup, &path) {
+                    let result = if self.doc.layouts().is_empty() {
+                        crate::print::write_pdf_file(&self.doc, &self.print_setup, &path)
+                    } else {
+                        crate::print::write_layouts_pdf_file(&self.doc, &path)
+                    };
+                    match result {
                         Ok(()) => self.status = format!("已发布 PDF: {}", path.display()),
                         Err(error) => self.status = error,
                     }
@@ -8832,6 +9550,7 @@ impl CadApp {
             Act::OpenStyleManager(kind) => self.open_style_manager(kind),
             Act::OpenXrefs => self.xref_dialog = true,
             Act::AttachImage => self.attach_image_dialog(ctx),
+            Act::AttachPdfUnderlay => self.attach_pdf_underlay_dialog(ctx),
             Act::OpenLayouts => self.open_layout_dialog(),
             Act::OpenSheets => self.open_sheets_dialog(),
             Act::BatchPublish => self.batch_publish_files(ctx),
@@ -9809,4 +10528,51 @@ fn constraint_badge(
 
 fn midpoint_of(a: Point2, b: Point2) -> Point2 {
     pt((a.x + b.x) * 0.5, (a.y + b.y) * 0.5)
+}
+
+#[cfg(test)]
+mod table_tests {
+    use super::*;
+
+    #[test]
+    fn table_resize_and_row_col_preserve_cells() {
+        let mut cells: Vec<String> = vec!["A", "B", "C", "D"]
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        resize_table_cells(&mut cells, 2, 2, 3, 3);
+        assert_eq!(cells.len(), 9);
+        assert_eq!(cells[0], "A");
+        assert_eq!(cells[1], "B");
+        assert_eq!(cells[3], "C");
+        assert_eq!(cells[4], "D");
+        assert_eq!(cells[2], "");
+
+        let mut dialog = TableDialogState {
+            edit_target: None,
+            origin: Point2::origin(),
+            rotation_deg: 0.0,
+            rows: 2,
+            cols: 2,
+            row_height: 10.0,
+            col_width: 20.0,
+            text_height: 4.0,
+            cells: vec!["1".into(), "2".into(), "3".into(), "4".into()],
+            error: None,
+        };
+        append_table_col(&mut dialog);
+        assert_eq!((dialog.rows, dialog.cols), (2, 3));
+        assert_eq!(dialog.cells[0], "1");
+        assert_eq!(dialog.cells[1], "2");
+        assert_eq!(dialog.cells[2], "");
+        assert_eq!(dialog.cells[3], "3");
+        assert_eq!(dialog.cells[4], "4");
+        remove_table_col(&mut dialog);
+        assert_eq!(dialog.cells, vec!["1", "2", "3", "4"]);
+        append_table_row(&mut dialog);
+        assert_eq!((dialog.rows, dialog.cols), (3, 2));
+        assert_eq!(dialog.cells.len(), 6);
+        remove_table_row(&mut dialog);
+        assert_eq!(dialog.cells, vec!["1", "2", "3", "4"]);
+    }
 }

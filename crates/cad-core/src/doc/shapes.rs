@@ -3,6 +3,7 @@
 use crate::error::DocumentError;
 use crate::geom::{Aabb, Point2, Segment, Transform2, pt, vec2};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 /// 样条曲线：按 Catmull-Rom 插值通过所有拟合点。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -486,7 +487,51 @@ impl Table {
     }
 }
 
-/// 图案填充（单一边界多边形，支持平行线/交叉线图案）。
+/// 孤岛检测模式。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum IslandMode {
+    /// 普通：识别所有内部闭合边界，嵌套孤岛按奇偶交替填充。
+    #[default]
+    Normal,
+    /// 外部：仅将最外层孤岛作为孔洞，忽略嵌套孤岛。
+    Outer,
+    /// 忽略：不扣除任何孤岛。
+    Ignore,
+}
+
+impl IslandMode {
+    pub const ALL: [Self; 3] = [Self::Normal, Self::Outer, Self::Ignore];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Normal => "普通（全部孤岛）",
+            Self::Outer => "外部（仅最外层孤岛）",
+            Self::Ignore => "忽略孤岛",
+        }
+    }
+}
+
+/// 填充图案持久化侧车记录（按实体 UUID 关联，存放在文档元数据中）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HatchPatternRecord {
+    pub entity: Uuid,
+    #[serde(default)]
+    pub pattern: String,
+    #[serde(default)]
+    pub islands: Vec<Vec<Point2>>,
+    #[serde(default)]
+    pub island_mode: IslandMode,
+}
+
+/// PDF 底图页码持久化侧车记录（按实体 UUID 关联）。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PdfUnderlayPageRecord {
+    pub entity: Uuid,
+    pub page: u32,
+}
+
+/// 图案填充（单一边界多边形，支持命名图案库、平行线/交叉线与孤岛检测）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Hatch {
     pub boundary: Vec<Point2>,
@@ -494,8 +539,17 @@ pub struct Hatch {
     pub angle: f64,
     /// 填充线间距（世界单位）。
     pub spacing: f64,
-    /// 是否绘制交叉双向线。
+    /// 是否绘制交叉双向线（传统平行线模式）。
     pub double: bool,
+    /// 命名图案（空字符串表示传统平行线/交叉线模式）。
+    #[serde(skip)]
+    pub pattern: String,
+    /// 检测到的内部孤岛边界多边形。
+    #[serde(skip)]
+    pub islands: Vec<Vec<Point2>>,
+    /// 孤岛检测模式。
+    #[serde(skip)]
+    pub island_mode: IslandMode,
 }
 
 impl Hatch {
@@ -520,7 +574,45 @@ impl Hatch {
                 "hatch spacing must be positive",
             ));
         }
+        if self.pattern.chars().any(|c| c.is_control()) || self.pattern.len() > 64 {
+            return Err(DocumentError::InvalidAnnotation(
+                "hatch pattern name is invalid",
+            ));
+        }
+        for island in &self.islands {
+            if island.len() < 3 {
+                return Err(DocumentError::InvalidAnnotation(
+                    "hatch island boundary needs at least 3 points",
+                ));
+            }
+            if island.iter().any(|p| !(p.x.is_finite() && p.y.is_finite())) {
+                return Err(DocumentError::NonFiniteGeometry);
+            }
+        }
         Ok(())
+    }
+
+    /// 根据孤岛模式筛选参与挖孔的孤岛（Outer 模式忽略嵌套在其它孤岛内的孤岛）。
+    fn effective_islands(&self) -> Vec<&[Point2]> {
+        if self.island_mode == IslandMode::Ignore {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        for (index, island) in self.islands.iter().enumerate() {
+            if island.len() < 3 {
+                continue;
+            }
+            if self.island_mode == IslandMode::Outer {
+                let nested = self.islands.iter().enumerate().any(|(other_index, other)| {
+                    other_index != index && other.len() >= 3 && point_in_polygon(island[0], other)
+                });
+                if nested {
+                    continue;
+                }
+            }
+            out.push(island.as_slice());
+        }
+        out
     }
 
     pub fn boundary_segments(&self) -> Vec<Segment> {
@@ -531,12 +623,41 @@ impl Hatch {
     }
 
     pub fn segments(&self) -> Vec<Segment> {
-        let mut out = hatch_lines(&self.boundary, self.angle, self.spacing);
+        let pattern = self.pattern.trim();
+        if !pattern.is_empty() {
+            if let Some(families) = pattern_families(pattern, self.angle, self.spacing) {
+                let mut out = Vec::new();
+                let islands: Vec<&[Point2]> = self.effective_islands();
+                for (angle, spacing, phase) in families {
+                    out.extend(hatch_lines_masked(
+                        &self.boundary,
+                        &islands,
+                        self.island_mode,
+                        angle,
+                        spacing,
+                        phase,
+                    ));
+                }
+                return out;
+            }
+        }
+        let islands: Vec<&[Point2]> = self.effective_islands();
+        let mut out = hatch_lines_masked(
+            &self.boundary,
+            &islands,
+            self.island_mode,
+            self.angle,
+            self.spacing,
+            0.0,
+        );
         if self.double {
-            out.extend(hatch_lines(
+            out.extend(hatch_lines_masked(
                 &self.boundary,
+                &islands,
+                self.island_mode,
                 self.angle + std::f64::consts::FRAC_PI_2,
                 self.spacing,
+                0.0,
             ));
         }
         out
@@ -585,55 +706,228 @@ impl Hatch {
             angle: mapped.y.atan2(mapped.x),
             spacing: self.spacing * sim.scale,
             double: self.double,
+            pattern: self.pattern.clone(),
+            islands: self
+                .islands
+                .iter()
+                .map(|island| {
+                    island
+                        .iter()
+                        .map(|&p| transform.transform_point(p))
+                        .collect()
+                })
+                .collect(),
+            island_mode: self.island_mode,
         })
     }
 }
 
-fn hatch_lines(boundary: &[Point2], angle: f64, spacing: f64) -> Vec<Segment> {
+/// 内置命名图案库：返回 (绝对角度, 行距, 垂向相位) 的线族列表。
+/// `pattern` 不区分大小写；未知名称返回 `None`（调用方回退到传统平行线模式）。
+fn pattern_families(pattern: &str, base_angle: f64, spacing: f64) -> Option<Vec<(f64, f64, f64)>> {
+    let name = pattern.trim().to_ascii_uppercase();
+    // (角度偏移(°), 行距倍率, 垂向相位倍率)
+    let specs: &[(f64, f64, f64)] = match name.as_str() {
+        "ANSI31" => &[(45.0, 1.0, 0.0)],
+        "ANSI32" => &[(45.0, 1.0, 0.0), (45.0, 1.0, 0.2)],
+        "ANSI33" => &[(45.0, 1.0, 0.0), (135.0, 1.0, 0.0)],
+        "ANSI37" => &[(45.0, 1.0, 0.0), (135.0, 1.0, 0.0)],
+        "ANSI38" => &[(45.0, 1.0, 0.0), (135.0, 1.0, 0.0), (45.0, 1.0, 0.25)],
+        "CROSS" => &[(0.0, 1.0, 0.0), (90.0, 1.0, 0.0)],
+        "NET" => &[(0.0, 0.5, 0.0), (90.0, 0.5, 0.0)],
+        "HONEYCOMB" | "HEX" => &[(0.0, 1.0, 0.0), (60.0, 1.0, 0.0), (120.0, 1.0, 0.0)],
+        "TRIPLE" => &[(0.0, 1.0, 0.0), (60.0, 1.0, 0.0), (120.0, 1.0, 0.0)],
+        "DIAGONAL" => &[(45.0, 1.0, 0.0), (-45.0, 1.0, 0.0)],
+        "VERTICAL" => &[(90.0, 1.0, 0.0)],
+        "HORIZONTAL" => &[(0.0, 1.0, 0.0)],
+        _ => return None,
+    };
+    Some(
+        specs
+            .iter()
+            .map(|&(offset_deg, ratio, phase)| {
+                (
+                    base_angle + offset_deg.to_radians(),
+                    spacing * ratio,
+                    spacing * phase,
+                )
+            })
+            .collect(),
+    )
+}
+
+/// 点是否在多边形内（射线法，供填充孤岛检测等复用）。
+pub fn point_in_polygon(point: Point2, polygon: &[Point2]) -> bool {
+    let n = polygon.len();
+    if n < 3 {
+        return false;
+    }
+    let mut inside = false;
+    let mut j = n - 1;
+    for i in 0..n {
+        let a = polygon[i];
+        let b = polygon[j];
+        let cross = (a.y > point.y) != (b.y > point.y);
+        if cross {
+            let x = a.x + (point.y - a.y) * (b.x - a.x) / (b.y - a.y);
+            if point.x < x {
+                inside = !inside;
+            }
+        }
+        j = i;
+    }
+    inside
+}
+
+/// 从候选闭合多边形中筛选完全位于外边界内部、且不与外边界重合的孤岛。
+pub fn detect_hatch_islands(outer: &[Point2], candidates: &[Vec<Point2>]) -> Vec<Vec<Point2>> {
+    if outer.len() < 3 {
+        return Vec::new();
+    }
+    let same_polygon = |polygon: &[Point2]| -> bool {
+        polygon.len() == outer.len()
+            && polygon
+                .iter()
+                .zip(outer.iter())
+                .all(|(a, b)| (a.x - b.x).abs() < 1e-9 && (a.y - b.y).abs() < 1e-9)
+    };
+    let mut out = Vec::new();
+    for candidate in candidates {
+        if candidate.len() < 3 || same_polygon(candidate) {
+            continue;
+        }
+        let inside = candidate
+            .iter()
+            .all(|&point| point_in_polygon(point, outer));
+        if inside {
+            out.push(candidate.clone());
+        }
+    }
+    out
+}
+
+/// 计算扫描线 y 与多边形的交点 x 列表（已排序）。
+fn scanline_xs(rotated: &[Point2], y: f64) -> Vec<f64> {
+    let n = rotated.len();
+    let mut xs = Vec::new();
+    for i in 0..n {
+        let a = rotated[i];
+        let b = rotated[(i + 1) % n];
+        let crosses = (a.y <= y && b.y > y) || (b.y <= y && a.y > y);
+        if crosses {
+            let t = (y - a.y) / (b.y - a.y);
+            xs.push(a.x + (b.x - a.x) * t);
+        }
+    }
+    xs.sort_by(f64::total_cmp);
+    xs
+}
+
+fn pair_xs(xs: &[f64]) -> Vec<(f64, f64)> {
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i + 1 < xs.len() {
+        let x0 = xs[i];
+        let x1 = xs[i + 1];
+        if x1 - x0 > 1e-12 {
+            out.push((x0, x1));
+        }
+        i += 2;
+    }
+    out
+}
+
+/// 从外边界区间中扣除孔洞区间。
+fn subtract_intervals(outer: Vec<(f64, f64)>, holes: &[(f64, f64)]) -> Vec<(f64, f64)> {
+    let mut current = outer;
+    for &(h0, h1) in holes {
+        let mut next = Vec::new();
+        for &(a, b) in &current {
+            if h1 <= a || h0 >= b {
+                next.push((a, b));
+                continue;
+            }
+            if h0 > a + 1e-12 {
+                next.push((a, h0));
+            }
+            if h1 < b - 1e-12 {
+                next.push((h1, b));
+            }
+        }
+        current = next;
+    }
+    current
+}
+
+fn rotate_polygon(polygon: &[Point2], sin_a: f64, cos_a: f64) -> Vec<Point2> {
+    polygon
+        .iter()
+        .map(|&p| pt(cos_a * p.x + sin_a * p.y, -sin_a * p.x + cos_a * p.y))
+        .collect()
+}
+
+/// 生成带孤岛裁剪的平行填充线。
+fn hatch_lines_masked(
+    boundary: &[Point2],
+    islands: &[&[Point2]],
+    island_mode: IslandMode,
+    angle: f64,
+    spacing: f64,
+    phase: f64,
+) -> Vec<Segment> {
     let n = boundary.len();
     if n < 3 || !spacing.is_finite() || spacing <= 0.0 {
         return Vec::new();
     }
     let (sin_a, cos_a) = angle.sin_cos();
-    let rotated: Vec<Point2> = boundary
-        .iter()
-        .map(|&p| pt(cos_a * p.x + sin_a * p.y, -sin_a * p.x + cos_a * p.y))
-        .collect();
+    let rotated = rotate_polygon(boundary, sin_a, cos_a);
     let Some(bbox) = Aabb::from_points(rotated.iter().copied()) else {
         return Vec::new();
     };
-    let k_start = (bbox.min.y / spacing).ceil() as i64;
-    let k_end = (bbox.max.y / spacing).floor() as i64;
+    let rotated_islands: Vec<Vec<Point2>> = islands
+        .iter()
+        .filter(|island| island.len() >= 3)
+        .map(|island| rotate_polygon(island, sin_a, cos_a))
+        .collect();
+    let k_start = ((bbox.min.y - phase) / spacing).ceil() as i64;
+    let k_end = ((bbox.max.y - phase) / spacing).floor() as i64;
     if k_end < k_start || k_end - k_start > 5000 {
         return Vec::new();
     }
     let mut out = Vec::new();
     for k in k_start..=k_end {
-        let y = k as f64 * spacing;
+        let y = k as f64 * spacing + phase;
         if y <= bbox.min.y + 1e-9 || y >= bbox.max.y - 1e-9 {
             continue;
         }
-        let mut xs: Vec<f64> = Vec::new();
-        for i in 0..n {
-            let a = rotated[i];
-            let b = rotated[(i + 1) % n];
-            let crosses = (a.y <= y && b.y > y) || (b.y <= y && a.y > y);
-            if crosses {
-                let t = (y - a.y) / (b.y - a.y);
-                xs.push(a.x + (b.x - a.x) * t);
+        let intervals = match island_mode {
+            IslandMode::Normal => {
+                // 合并外边界与所有孤岛的穿越点，按奇偶规则处理嵌套孤岛
+                let mut xs = scanline_xs(&rotated, y);
+                for island in &rotated_islands {
+                    xs.extend(scanline_xs(island, y));
+                }
+                xs.sort_by(f64::total_cmp);
+                pair_xs(&xs)
             }
-        }
-        xs.sort_by(f64::total_cmp);
-        let mut i = 0;
-        while i + 1 < xs.len() {
-            let x0 = xs[i];
-            let x1 = xs[i + 1];
-            if x1 - x0 > 1e-12 {
-                let world0 = pt(cos_a * x0 - sin_a * y, sin_a * x0 + cos_a * y);
-                let world1 = pt(cos_a * x1 - sin_a * y, sin_a * x1 + cos_a * y);
-                out.push(Segment::new(world0, world1));
+            IslandMode::Ignore => pair_xs(&scanline_xs(&rotated, y)),
+            IslandMode::Outer => {
+                let outer = pair_xs(&scanline_xs(&rotated, y));
+                if rotated_islands.is_empty() {
+                    outer
+                } else {
+                    let mut hole_intervals = Vec::new();
+                    for island in &rotated_islands {
+                        hole_intervals.extend(pair_xs(&scanline_xs(island, y)));
+                    }
+                    subtract_intervals(outer, &hole_intervals)
+                }
             }
-            i += 2;
+        };
+        for (x0, x1) in intervals {
+            let world0 = pt(cos_a * x0 - sin_a * y, sin_a * x0 + cos_a * y);
+            let world1 = pt(cos_a * x1 - sin_a * y, sin_a * x1 + cos_a * y);
+            out.push(Segment::new(world0, world1));
         }
     }
     out
@@ -650,9 +944,25 @@ pub struct Image {
     pub rotation: f64,
     /// 不透明度 0..=1。
     pub opacity: f32,
+    /// PDF 底图页码（0 起）；普通光栅图像为 `None`。运行时持久化到 manifest。
+    #[serde(skip)]
+    pub pdf_page: Option<u32>,
 }
 
 impl Image {
+    /// 是否为 PDF 底图参照（按扩展名或页码字段判断）。
+    pub fn is_pdf_underlay(&self) -> bool {
+        self.pdf_page.is_some()
+            || std::path::Path::new(&self.path)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("pdf"))
+    }
+
+    /// PDF 底图页码（0 起，普通图像视为 0）。
+    pub fn pdf_page_index(&self) -> u32 {
+        self.pdf_page.unwrap_or(0)
+    }
+
     pub fn validate(&self) -> Result<(), DocumentError> {
         if self.path.trim().is_empty() {
             return Err(DocumentError::InvalidAnnotation(
@@ -780,6 +1090,7 @@ impl Image {
             height: self.height * sim.scale,
             rotation: mapped.y.atan2(mapped.x),
             opacity: self.opacity,
+            pdf_page: self.pdf_page,
         })
     }
 }

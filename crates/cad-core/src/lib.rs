@@ -9,18 +9,21 @@ pub mod pick;
 pub mod snap;
 
 pub use doc::{
-    BlockComponent, BlockData, BlockDefinition, BlockRef, ChamferResult, ChangeSet, ChangeSource,
-    Color, Constraint, ConstraintKind, DEFAULT_LINE_WEIGHT, Dimension, DimensionGraphics,
-    DimensionKind, DimensionStyle, Document, DocumentCompare, DocumentMeta, Entity, EntityChange,
-    EntityData, EntityId, EntityStyle, EntityStyleData, FilletResult, Geometry, Hatch, Image,
-    LINE_WEIGHT_PRESETS, Layer, LayerChange, LayerData, LayerId, LayerState, LayerStateEntry,
-    Layout, Leader, LeaderStyle, LengthUnit, LineType, LinearAxis, MAX_LINE_WEIGHT, Markup,
-    NamedView, OrdinateAxis, Parameter, PointPart, PointRef, ProjectData, ResolvedStyle, Revision,
-    SheetEntry, SolveReport, Spline, Table, TableStyle, Text, TextStyle, Transaction, UnitSettings,
-    Viewport, XrefRecord, break_geometry, chamfer_lines, compare_documents, estimate_text_width,
-    evaluate_expression, evaluate_parameters, extend_geometry, fillet_lines, is_valid_lineweight,
-    is_valid_transparency, join_geometries, offset_geometry, revision_cloud, solve_constraints,
-    stretch_geometry, text_geometry, trim_geometry,
+    AttributeDefinition, BlockAttributeDefinitionRecord, BlockAttributeValue,
+    BlockAttributeValueRecord, BlockComponent, BlockData, BlockDefinition, BlockRef, ChamferResult,
+    ChangeSet, ChangeSource, Color, Constraint, ConstraintKind, DEFAULT_LINE_WEIGHT, Dimension,
+    DimensionAssociationRecord, DimensionGraphics, DimensionKind, DimensionLink, DimensionLinkRole,
+    DimensionStyle, Document, DocumentCompare, DocumentMeta, Entity, EntityChange, EntityData,
+    EntityId, EntityStyle, EntityStyleData, FilletResult, Geometry, Hatch, HatchPatternRecord,
+    Image, IslandMode, LINE_WEIGHT_PRESETS, Layer, LayerChange, LayerData, LayerId, LayerState,
+    LayerStateEntry, Layout, Leader, LeaderStyle, LengthUnit, LineType, LinearAxis,
+    MAX_LINE_WEIGHT, Markup, NamedDimensionStyle, NamedView, OrdinateAxis, Parameter,
+    PdfUnderlayPageRecord, PointPart, PointRef, ProjectData, ResolvedStyle, Revision, SheetEntry,
+    SolveReport, Spline, Table, TableStyle, Text, TextStyle, Transaction, UnitSettings, Viewport,
+    XrefRecord, break_geometry, chamfer_lines, compare_documents, detect_hatch_islands,
+    estimate_text_width, evaluate_expression, evaluate_parameters, extend_geometry, fillet_lines,
+    is_valid_lineweight, is_valid_transparency, join_geometries, offset_geometry, revision_cloud,
+    solve_constraints, stretch_geometry, text_geometry, trim_geometry,
 };
 pub use error::{DocumentError, GeomError};
 pub use geom::{

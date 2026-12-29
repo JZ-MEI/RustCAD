@@ -6,13 +6,14 @@ rust-version.workspace = true
 publish.workspace = true
 license.workspace = true
 
-# 允许依赖：cad-core、eframe::wgpu（重导出，禁止单独声明 wgpu 版本）、later: lyon / cosmic-text / glyphon
+# 允许依赖：cad-core、eframe::wgpu（重导出，禁止单独声明 wgpu 版本）、cosmic-text、glyphon、hayro（PDF 底图页面光栅化）、image
 [dependencies]
 bytemuck.workspace = true
 cad-core = { path = "../cad-core" }
 cosmic-text.workspace = true
 eframe.workspace = true
 glyphon.workspace = true
+hayro = "0.6.0"
 image.workspace = true
 tracing.workspace = true
 

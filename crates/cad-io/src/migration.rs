@@ -211,7 +211,88 @@ fn migrate_v7_to_v8(mut raw: RawProject) -> Result<RawProject, IoError> {
     Ok(raw)
 }
 
-/// 当前发布版本包含的迁移表：`v1 → ... → v7 → v8`（以后每次定义新格式版本时在此登记 `N → N + 1`）。
+/// 格式 v8 → v9：文字样式新增字体族字段 `font_family`（空字符串表示系统默认字体）。
+fn migrate_v8_to_v9(mut raw: RawProject) -> Result<RawProject, IoError> {
+    raw.format_version = 9;
+    raw.manifest["format_version"] = json!(9);
+    if let Some(document) = raw
+        .manifest
+        .get_mut("document")
+        .and_then(Value::as_object_mut)
+    {
+        if let Some(styles) = document
+            .get_mut("text_styles")
+            .and_then(Value::as_array_mut)
+        {
+            for style in styles {
+                if let Some(object) = style.as_object_mut() {
+                    object
+                        .entry("font_family".to_string())
+                        .or_insert_with(|| json!(""));
+                }
+            }
+        }
+    }
+    Ok(raw)
+}
+
+/// 格式 v9 → v10：新增块属性（ATTDEF/ATTRIB）、关联标注锚点与命名标注样式字段。
+fn migrate_v9_to_v10(mut raw: RawProject) -> Result<RawProject, IoError> {
+    raw.format_version = 10;
+    raw.manifest["format_version"] = json!(10);
+    if let Some(document) = raw
+        .manifest
+        .get_mut("document")
+        .and_then(Value::as_object_mut)
+    {
+        document
+            .entry("block_definition_attributes".to_string())
+            .or_insert_with(|| json!([]));
+        document
+            .entry("block_ref_attributes".to_string())
+            .or_insert_with(|| json!([]));
+        document
+            .entry("dimension_associations".to_string())
+            .or_insert_with(|| json!([]));
+        document
+            .entry("dimension_styles".to_string())
+            .or_insert_with(|| {
+                json!([{
+                    "name": "Standard",
+                    "text_height": 10.0,
+                    "arrow_size": 6.0,
+                    "extension_offset": 3.0,
+                    "extension_overshoot": 4.0,
+                    "decimal_places": 2
+                }])
+            });
+        document
+            .entry("current_dimension_style".to_string())
+            .or_insert_with(|| json!("Standard"));
+    }
+    Ok(raw)
+}
+
+/// 格式 v10 → v11：新增 PDF 底图页码与 HATCH 图案/孤岛侧车记录字段。
+fn migrate_v10_to_v11(mut raw: RawProject) -> Result<RawProject, IoError> {
+    raw.format_version = 11;
+    raw.manifest["format_version"] = json!(11);
+    if let Some(document) = raw
+        .manifest
+        .get_mut("document")
+        .and_then(Value::as_object_mut)
+    {
+        document
+            .entry("pdf_underlay_pages".to_string())
+            .or_insert_with(|| json!([]));
+        document
+            .entry("hatch_patterns".to_string())
+            .or_insert_with(|| json!([]));
+    }
+    Ok(raw)
+}
+
+/// 当前发布版本包含的迁移表：`v1 → ... → v10 → v11`（以后每次定义新格式版本时在此登记 `N → N + 1`）。
 pub fn default_migrations() -> BTreeMap<u32, MigrationFn> {
     BTreeMap::from([
         (1u32, migrate_v1_to_v2 as MigrationFn),
@@ -221,6 +302,9 @@ pub fn default_migrations() -> BTreeMap<u32, MigrationFn> {
         (5u32, migrate_v5_to_v6 as MigrationFn),
         (6u32, migrate_v6_to_v7 as MigrationFn),
         (7u32, migrate_v7_to_v8 as MigrationFn),
+        (8u32, migrate_v8_to_v9 as MigrationFn),
+        (9u32, migrate_v9_to_v10 as MigrationFn),
+        (10u32, migrate_v10_to_v11 as MigrationFn),
     ])
 }
 
@@ -380,6 +464,78 @@ mod tests {
         // 已存在的属性保持不变
         assert_eq!(layers[1]["linetype"], json!("Dashed"));
         assert_eq!(layers[1]["lineweight"], json!(1.0));
+    }
+
+    #[test]
+    fn default_migrations_add_font_family_to_text_styles_for_v8() {
+        let raw = RawProject {
+            format_version: 8,
+            manifest: json!({
+                "format_version": 8,
+                "document": {
+                    "text_styles": [
+                        { "name": "Standard", "height": 0.0, "width_factor": 1.0, "oblique_angle": 0.0 },
+                        { "name": "Bold", "height": 5.0, "width_factor": 1.2, "oblique_angle": 15.0 }
+                    ]
+                }
+            }),
+            geometry: vec![1, 2],
+        };
+        let out = migrate(raw, 9, &default_migrations()).unwrap();
+        assert_eq!(out.format_version, 9);
+        assert_eq!(out.manifest["format_version"], json!(9));
+        assert_eq!(out.geometry, vec![1, 2]);
+        let styles = out.manifest["document"]["text_styles"].as_array().unwrap();
+        assert_eq!(styles[0]["font_family"], json!(""));
+        assert_eq!(styles[0]["width_factor"], json!(1.0));
+        assert_eq!(styles[1]["font_family"], json!(""));
+        assert_eq!(styles[1]["width_factor"], json!(1.2));
+        assert_eq!(styles[1]["oblique_angle"], json!(15.0));
+    }
+
+    #[test]
+    fn default_migrations_add_v10_fields_for_v9() {
+        let raw = RawProject {
+            format_version: 9,
+            manifest: json!({
+                "format_version": 9,
+                "document": {
+                    "text_styles": [
+                        { "name": "Standard", "font_family": "", "height": 0.0, "width_factor": 1.0, "oblique_angle": 0.0 }
+                    ]
+                }
+            }),
+            geometry: vec![4, 5],
+        };
+        let out = migrate(raw, 10, &default_migrations()).unwrap();
+        assert_eq!(out.format_version, 10);
+        assert_eq!(out.manifest["format_version"], json!(10));
+        assert_eq!(out.geometry, vec![4, 5]);
+        let document = &out.manifest["document"];
+        assert_eq!(document["block_definition_attributes"], json!([]));
+        assert_eq!(document["block_ref_attributes"], json!([]));
+        assert_eq!(document["dimension_associations"], json!([]));
+        assert_eq!(document["current_dimension_style"], json!("Standard"));
+        let styles = document["dimension_styles"].as_array().unwrap();
+        assert_eq!(styles.len(), 1);
+        assert_eq!(styles[0]["name"], json!("Standard"));
+        assert_eq!(styles[0]["text_height"], json!(10.0));
+    }
+
+    #[test]
+    fn default_migrations_add_v11_fields_for_v10() {
+        let raw = RawProject {
+            format_version: 10,
+            manifest: json!({ "format_version": 10, "document": {} }),
+            geometry: vec![7],
+        };
+        let out = migrate(raw, 11, &default_migrations()).unwrap();
+        assert_eq!(out.format_version, 11);
+        assert_eq!(out.manifest["format_version"], json!(11));
+        assert_eq!(out.geometry, vec![7]);
+        let document = &out.manifest["document"];
+        assert_eq!(document["pdf_underlay_pages"], json!([]));
+        assert_eq!(document["hatch_patterns"], json!([]));
     }
 
     #[test]

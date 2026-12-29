@@ -9,9 +9,9 @@
 
 use crate::error::IoError;
 use cad_core::{
-    Arc, BlockComponent, BlockRef, Circle, Color, DEFAULT_LINE_WEIGHT, Document, DocumentError,
-    EntityId, EntityStyle, Geometry, LayerId, LineType, Point2, Polyline, Segment, Text,
-    Transform2, is_valid_lineweight, pt,
+    Arc, AttributeDefinition, BlockAttributeValue, BlockComponent, BlockRef, Circle, Color,
+    DEFAULT_LINE_WEIGHT, Document, DocumentError, EntityId, EntityStyle, Geometry, LayerId,
+    LineType, Point2, Polyline, Segment, Text, Transform2, is_valid_lineweight, pt,
 };
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
@@ -471,6 +471,21 @@ fn convert_insert_entities(
     }
     let cols = cols.min(100);
     let rows = rows.min(100);
+    // INSERT 上的 ATTRIB：保存为块参照属性值（tag + value），由属性定义决定可见性/位置
+    let attributes: Vec<BlockAttributeValue> = insert
+        .__attributes_and_handles
+        .iter()
+        .filter_map(|(attribute, _handle)| {
+            let tag = attribute.attribute_tag.trim();
+            if tag.is_empty() {
+                return None;
+            }
+            Some(BlockAttributeValue {
+                tag: tag.to_string(),
+                value: attribute.value.trim_end().to_string(),
+            })
+        })
+        .collect();
     for row in 0..rows {
         for col in 0..cols {
             let local = pt(
@@ -485,32 +500,12 @@ fn convert_insert_entities(
                 block: block_uuid,
                 transform: Transform2::translation(cad_core::Vector2::new(world.x, world.y))
                     .then(&linear),
+                attributes: attributes.clone(),
             }));
-        }
-    }
-    // 可见的块属性以文字实体导入（位置由 DXF 给出）
-    for (attribute, _handle) in &insert.__attributes_and_handles {
-        if attribute.is_invisible() {
-            continue;
-        }
-        let value = attribute.value.trim_end();
-        if value.is_empty() {
-            continue;
-        }
-        let Some(position) = to_point2(&attribute.location) else {
-            continue;
-        };
-        let height = attribute.text_height;
-        if height.is_finite() && height > 0.0 {
-            let text = Text::new(position, height, value.to_string());
-            if text.validate().is_ok() {
-                out.push(Geometry::Text(text));
-            }
         }
     }
     out
 }
-
 /// 把 DXF 块定义转换为 RustCAD 块定义，返回 `小写块名 → 块 UUID`。
 fn build_block_definitions(
     tx: &mut cad_core::Transaction<'_>,
@@ -532,7 +527,35 @@ fn build_block_definitions(
         let base = to_point2(&block.base_point).unwrap_or_else(|| pt(0.0, 0.0));
         let shift = Transform2::translation(-base.coords);
         let mut components = Vec::new();
+        let mut attributes: Vec<AttributeDefinition> = Vec::new();
         for entity in &block.entities {
+            if let dxf::entities::EntityType::AttributeDefinition(att) = &entity.specific {
+                let tag = att.text_tag.trim();
+                if tag.is_empty() {
+                    warnings.push(format!("块「{name}」中存在空标签属性定义，已跳过"));
+                    continue;
+                }
+                let Some(location) = to_point2(&att.location) else {
+                    warnings.push(format!("块「{name}」属性「{tag}」位置无效，已跳过"));
+                    continue;
+                };
+                let height = if att.text_height.is_finite() && att.text_height > 0.0 {
+                    att.text_height
+                } else {
+                    2.5
+                };
+                // DXF 属性 flags：bit 1 = 不可见（invisible）
+                let visible = att.flags & 1 == 0;
+                attributes.push(AttributeDefinition {
+                    tag: tag.to_string(),
+                    prompt: att.prompt.trim_end().to_string(),
+                    default_value: att.value.trim_end().to_string(),
+                    position: shift.transform_point(location),
+                    height,
+                    visible,
+                });
+                continue;
+            }
             if matches!(entity.specific, dxf::entities::EntityType::Insert(_)) {
                 warnings.push(format!("块「{name}」中的嵌套 INSERT 暂不支持，已跳过"));
                 continue;
@@ -566,10 +589,15 @@ fn build_block_definitions(
                 geometry: shifted,
             });
         }
-        if components.is_empty() {
+        if components.is_empty() && attributes.is_empty() {
             continue;
         }
-        match tx.add_block_definition(name.to_string(), base, components) {
+        match tx.add_block_definition_with_attributes(
+            name.to_string(),
+            base,
+            components,
+            attributes,
+        ) {
             Ok(uuid) => {
                 map.insert(name.to_ascii_lowercase(), uuid);
             }

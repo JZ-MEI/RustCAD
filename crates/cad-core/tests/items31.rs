@@ -48,6 +48,9 @@ fn hatch_generates_clipped_lines_and_transforms() {
         angle: 0.0,
         spacing: 2.0,
         double: false,
+        pattern: String::new(),
+        islands: Vec::new(),
+        island_mode: cad_core::IslandMode::Normal,
     };
     let geometry = Geometry::Hatch(hatch);
     geometry.validate().unwrap();
@@ -81,6 +84,7 @@ fn image_geometry_bounds_transform_and_grips() {
         height: 5.0,
         rotation: 0.0,
         opacity: 0.8,
+        pdf_page: None,
     };
     let geometry = Geometry::Image(image);
     geometry.validate().unwrap();
@@ -217,4 +221,179 @@ fn compare_documents_reports_added_removed_and_layers() {
     assert!(diff.removed.is_empty());
     assert!(diff.layer_changes.iter().any(|c| c.contains("Extra")));
     assert!(compare_documents(&a, &a).is_identical());
+}
+
+#[test]
+fn hatch_pattern_library_and_island_modes() {
+    use cad_core::{IslandMode, detect_hatch_islands};
+    let outer = vec![pt(0.0, 0.0), pt(10.0, 0.0), pt(10.0, 10.0), pt(0.0, 10.0)];
+    let island = vec![pt(4.0, 4.0), pt(6.0, 4.0), pt(6.0, 6.0), pt(4.0, 6.0)];
+    let nested = vec![pt(4.5, 4.5), pt(5.5, 4.5), pt(5.5, 5.5), pt(4.5, 5.5)];
+    assert_eq!(
+        detect_hatch_islands(&outer, std::slice::from_ref(&island)),
+        vec![island.clone()]
+    );
+    // 与外边界相同或部分在外的多边形不算孤岛
+    assert!(detect_hatch_islands(&outer, std::slice::from_ref(&outer)).is_empty());
+    let crossing = vec![pt(9.0, 4.0), pt(12.0, 4.0), pt(12.0, 6.0), pt(9.0, 6.0)];
+    assert!(detect_hatch_islands(&outer, &[crossing]).is_empty());
+
+    let base = Hatch {
+        boundary: outer.clone(),
+        angle: 0.0,
+        spacing: 1.0,
+        double: false,
+        pattern: String::new(),
+        islands: vec![island.clone()],
+        island_mode: IslandMode::Ignore,
+    };
+    let ignore_segments = base.segments();
+    assert!(
+        ignore_segments
+            .iter()
+            .any(|seg| (seg.start.y - 5.0).abs() < 1e-9 && seg.start.x < 1e-9 && seg.end.x > 9.9),
+        "ignore mode should fill across island"
+    );
+
+    let mut normal = base.clone();
+    normal.island_mode = IslandMode::Normal;
+    let normal_segments = normal.segments();
+    assert!(
+        normal_segments.len() > ignore_segments.len() / 2,
+        "normal mode should still draw hatch around island"
+    );
+    assert!(
+        !normal_segments.iter().any(|seg| {
+            let mx = (seg.start.x + seg.end.x) * 0.5;
+            let my = (seg.start.y + seg.end.y) * 0.5;
+            mx > 4.0 + 1e-9 && mx < 6.0 - 1e-9 && my > 4.0 && my < 6.0
+                || (seg.start.x < 4.0 - 1e-9 && seg.end.x > 6.0 + 1e-9 && my > 4.0 && my < 6.0)
+        }),
+        "normal mode must not hatch inside island"
+    );
+
+    // 嵌套孤岛：Normal 奇偶交替，内岛内部重新填充；Outer 只扣除最外层孤岛
+    let mut nested_hatch = base.clone();
+    nested_hatch.islands = vec![island.clone(), nested.clone()];
+    nested_hatch.island_mode = IslandMode::Normal;
+    assert!(
+        nested_hatch.segments().iter().any(|seg| {
+            let mx = (seg.start.x + seg.end.x) * 0.5;
+            (seg.start.y - 5.0).abs() < 1e-9 && mx > 4.5 && mx < 5.5
+        }),
+        "normal nested island should be refilled"
+    );
+    nested_hatch.island_mode = IslandMode::Outer;
+    assert!(
+        !nested_hatch
+            .segments()
+            .iter()
+            .any(|seg| (seg.start.y - 5.0).abs() < 1e-9 && seg.start.x < 5.0 && seg.end.x > 5.0),
+        "outer mode should only cut the outermost island"
+    );
+
+    // 命名图案库（多线族交叉图案）
+    let mut cross = base.clone();
+    cross.islands.clear();
+    cross.pattern = "ANSI37".to_string();
+    let cross_segments = cross.segments();
+    let diagonal = cross_segments.iter().any(|seg| {
+        let dx = seg.end.x - seg.start.x;
+        let dy = seg.end.y - seg.start.y;
+        dx * dy > 1e-9 && dx.abs() > 1e-9 && (dx.abs() - dy.abs()).abs() < 1e-6
+    });
+    let anti_diagonal = cross_segments.iter().any(|seg| {
+        let dx = seg.end.x - seg.start.x;
+        let dy = seg.end.y - seg.start.y;
+        dx * dy < -1e-9 && (dx.abs() - dy.abs()).abs() < 1e-6
+    });
+    assert!(
+        diagonal && anti_diagonal,
+        "ANSI37 should produce crossing diagonals"
+    );
+    for name in [
+        "ANSI31",
+        "ANSI32",
+        "ANSI33",
+        "ANSI38",
+        "CROSS",
+        "NET",
+        "HONEYCOMB",
+        "TRIPLE",
+        "DIAGONAL",
+        "HORIZONTAL",
+        "VERTICAL",
+    ] {
+        let mut patterned = base.clone();
+        patterned.islands.clear();
+        patterned.pattern = name.to_string();
+        assert!(
+            !patterned.segments().is_empty(),
+            "pattern {name} should generate lines"
+        );
+    }
+
+    // 变换保留图案与孤岛
+    let moved = cad_core::Transform2::translation(cad_core::Vector2::new(5.0, 0.0));
+    let transformed = normal.transformed(&moved).unwrap();
+    assert_eq!(transformed.pattern, normal.pattern);
+    assert_eq!(transformed.island_mode, IslandMode::Normal);
+    assert_eq!(transformed.islands.len(), 1);
+    assert!((transformed.islands[0][0].x - 9.0).abs() < 1e-9);
+
+    // 持久化往返保留图案/孤岛/孤岛模式
+    let mut doc = cad_core::Document::new();
+    let layer = doc.default_layer();
+    let id = doc
+        .transact(|tx| tx.add_entity(Geometry::Hatch(normal.clone()), layer))
+        .unwrap();
+    let project = doc.to_project();
+    assert_eq!(project.hatch_patterns.len(), 1);
+    let loaded = cad_core::Document::from_project(project).unwrap();
+    let loaded_id = loaded
+        .entities()
+        .find_map(|(eid, _)| (eid != id).then_some(eid).or(Some(eid)))
+        .unwrap();
+    match loaded.entity(loaded_id).unwrap().geometry() {
+        Geometry::Hatch(h) => {
+            assert_eq!(h.pattern, normal.pattern);
+            assert_eq!(h.islands, normal.islands);
+            assert_eq!(h.island_mode, normal.island_mode);
+        }
+        other => panic!("unexpected geometry: {other:?}"),
+    }
+}
+
+#[test]
+fn image_pdf_underlay_page_roundtrip() {
+    let mut doc = cad_core::Document::new();
+    let layer = doc.default_layer();
+    doc.transact(|tx| {
+        tx.add_entity(
+            Geometry::Image(Image {
+                path: "underlay.pdf".to_string(),
+                insertion: pt(0.0, 0.0),
+                width: 100.0,
+                height: 70.0,
+                rotation: 0.0,
+                opacity: 1.0,
+                pdf_page: Some(2),
+            }),
+            layer,
+        )
+    })
+    .unwrap();
+    let project = doc.to_project();
+    assert_eq!(project.pdf_underlay_pages.len(), 1);
+    assert_eq!(project.pdf_underlay_pages[0].page, 2);
+    let loaded = cad_core::Document::from_project(project).unwrap();
+    let image = loaded
+        .entities()
+        .find_map(|(_, e)| match e.geometry() {
+            Geometry::Image(i) => Some(i),
+            _ => None,
+        })
+        .unwrap();
+    assert!(image.is_pdf_underlay());
+    assert_eq!(image.pdf_page_index(), 2);
 }

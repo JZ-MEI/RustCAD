@@ -5,14 +5,16 @@
 //! - `geometry.bin`：postcard 编码的 `Vec<EntityData>`（二进制几何）。
 
 use cad_core::{
-    BlockData, Constraint, EntityData, EntityStyleData, LayerData, LayerState, Layout, LeaderStyle,
-    Markup, NamedView, Parameter, SheetEntry, TableStyle, TextStyle, UnitSettings, XrefRecord,
+    BlockAttributeDefinitionRecord, BlockAttributeValueRecord, BlockData, Constraint,
+    DimensionAssociationRecord, EntityData, EntityStyleData, HatchPatternRecord, LayerData,
+    LayerState, Layout, LeaderStyle, Markup, NamedDimensionStyle, NamedView, Parameter,
+    PdfUnderlayPageRecord, SheetEntry, TableStyle, TextStyle, UnitSettings, XrefRecord,
 };
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 /// 当前原生工程格式版本。
-pub const CURRENT_FORMAT_VERSION: u32 = 8;
+pub const CURRENT_FORMAT_VERSION: u32 = 11;
 /// 应用名称（写入 manifest）。
 pub const APP_NAME: &str = "RustCAD";
 /// manifest 条目名。
@@ -87,6 +89,34 @@ pub struct DocumentManifest {
     pub constraints: Vec<Constraint>,
     #[serde(default)]
     pub parameters: Vec<Parameter>,
+    /// 块定义属性定义（v10 新增）。
+    #[serde(default)]
+    pub block_definition_attributes: Vec<BlockAttributeDefinitionRecord>,
+    /// 块参照属性值（v10 新增）。
+    #[serde(default)]
+    pub block_ref_attributes: Vec<BlockAttributeValueRecord>,
+    /// 标注关联锚点（v10 新增）。
+    #[serde(default)]
+    pub dimension_associations: Vec<DimensionAssociationRecord>,
+    /// 命名标注样式（v10 新增）。
+    #[serde(default = "default_dimension_styles")]
+    pub dimension_styles: Vec<NamedDimensionStyle>,
+    #[serde(default = "default_style_name")]
+    pub current_dimension_style: String,
+    /// PDF 底图页码（v11 新增）。
+    #[serde(default)]
+    pub pdf_underlay_pages: Vec<PdfUnderlayPageRecord>,
+    /// HATCH 图案与孤岛（v11 新增）。
+    #[serde(default)]
+    pub hatch_patterns: Vec<HatchPatternRecord>,
+}
+
+fn default_dimension_styles() -> Vec<NamedDimensionStyle> {
+    vec![NamedDimensionStyle::standard()]
+}
+
+fn default_style_name() -> String {
+    "Standard".to_string()
 }
 
 /// `geometry.bin` 载荷结构（v4 起包含实体与块定义）。

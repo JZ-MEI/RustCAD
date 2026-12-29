@@ -7,7 +7,7 @@
 use crate::print::{
     PrintFit, PrintOutcome, PrintSetup, collect_geometries, collect_texts, preview_fit,
 };
-use cad_core::{Document, Geometry, estimate_text_width};
+use cad_core::{Document, Geometry, TextStyle, estimate_text_width};
 use cad_render::tessellate_geometry;
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -230,7 +230,11 @@ pub(crate) fn print_document(doc: &Document, setup: &PrintSetup) -> Result<Print
             }
         }
         let copies = dialog.n_copies.clamp(1, 99) as usize;
-        let result = print_to_dc(hdc, &geometries, &fit, setup, copies);
+        let text_style = doc
+            .current_text_style()
+            .cloned()
+            .unwrap_or_else(TextStyle::standard);
+        let result = print_to_dc(hdc, &geometries, &fit, setup, copies, &text_style);
         let _ = DeleteDC(hdc);
         free_dialog_handles(&mut dialog);
         result?;
@@ -288,6 +292,7 @@ unsafe fn print_to_dc(
     fit: &PrintFit,
     setup: &PrintSetup,
     copies: usize,
+    text_style: &TextStyle,
 ) -> Result<(), String> {
     unsafe {
         let h_pp = GetDeviceCaps(hdc, HORZRES);
@@ -315,7 +320,7 @@ unsafe fn print_to_dc(
                 AbortDoc(hdc);
                 return Err(format!("开始打印页面失败（错误码 {error}）"));
             }
-            if let Err(error) = draw_page(hdc, geometries, fit, &mapping) {
+            if let Err(error) = draw_page(hdc, geometries, fit, &mapping, text_style) {
                 AbortDoc(hdc);
                 return Err(error);
             }
@@ -340,6 +345,7 @@ unsafe fn draw_page(
     geometries: &[Geometry],
     fit: &PrintFit,
     mapping: &PrinterMapping,
+    text_style: &TextStyle,
 ) -> Result<(), String> {
     unsafe {
         let dpi_x = GetDeviceCaps(hdc, LOGPIXELSX).max(72);
@@ -367,10 +373,23 @@ unsafe fn draw_page(
             }
         }
 
-        // 2. 文字（使用系统字体，支持中文）
+        // 2. 文字（使用系统字体，支持中文；应用字体族与倾斜样式）
         SetTextAlign(hdc, TA_BASELINE | TA_LEFT);
-        let face = to_wide("Microsoft YaHei");
-        let mut fonts: HashMap<i32, Hfont> = HashMap::new();
+        let width_factor = if text_style.width_factor.is_finite() && text_style.width_factor > 0.0 {
+            text_style.width_factor
+        } else {
+            1.0
+        };
+        let italic = u32::from(
+            text_style.oblique_angle.is_finite() && text_style.oblique_angle.abs() > 1e-4,
+        );
+        let face_name = if text_style.font_family.trim().is_empty() {
+            "Microsoft YaHei".to_string()
+        } else {
+            text_style.font_family.trim().to_string()
+        };
+        let face = to_wide(&face_name);
+        let mut fonts: HashMap<(i32, u32), Hfont> = HashMap::new();
         let mut old_font: Option<HgdiObj> = None;
         let mut selected_font: Option<Hfont> = None;
         for (position, height, content) in collect_texts(geometries) {
@@ -383,11 +402,12 @@ unsafe fn draw_page(
                 continue;
             }
             let (px, py) = fit.map(position);
-            let width_pt = estimate_text_width(&content, font_pt);
+            let width_pt = estimate_text_width(&content, font_pt) * width_factor;
             let baseline_pt = py - font_pt * 0.35;
             let (x, y) = mapping.map_pt(px - width_pt * 0.5, baseline_pt);
             let font_height = -(font_px.round().max(1.0) as i32);
-            let font = match fonts.get(&font_height) {
+            let font_key = (font_height, italic);
+            let font = match fonts.get(&font_key) {
                 Some(font) => *font,
                 None => {
                     let created = CreateFontW(
@@ -396,7 +416,7 @@ unsafe fn draw_page(
                         0,
                         0,
                         FW_NORMAL,
-                        0,
+                        italic,
                         0,
                         0,
                         DEFAULT_CHARSET,
@@ -409,7 +429,7 @@ unsafe fn draw_page(
                     if created.is_null() {
                         continue;
                     }
-                    fonts.insert(font_height, created);
+                    fonts.insert(font_key, created);
                     created
                 }
             };

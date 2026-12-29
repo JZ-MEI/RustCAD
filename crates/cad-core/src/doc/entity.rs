@@ -86,6 +86,7 @@ impl Geometry {
                     Some(Geometry::Block(BlockRef {
                         block: block_ref.block,
                         transform: combined,
+                        attributes: block_ref.attributes.clone(),
                     }))
                 } else {
                     None
@@ -326,6 +327,7 @@ impl Geometry {
                     Some(Geometry::Block(BlockRef {
                         block: block_ref.block,
                         transform,
+                        attributes: block_ref.attributes.clone(),
                     }))
                 } else {
                     None

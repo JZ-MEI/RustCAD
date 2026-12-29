@@ -3,10 +3,10 @@ source: crates/cad-io/tests/snapshots.rs
 expression: manifest
 ---
 {
-  "format_version": 8,
+  "format_version": 11,
   "app": {
     "name": "RustCAD",
-    "version": "0.8.0"
+    "version": "0.9.0"
   },
   "document": {
     "default_layer": "<uuid>",
@@ -76,6 +76,7 @@ expression: manifest
     "text_styles": [
       {
         "name": "Standard",
+        "font_family": "",
         "height": 0.0,
         "width_factor": 1.0,
         "oblique_angle": 0.0
@@ -105,7 +106,23 @@ expression: manifest
     "sheet_set_title": "图纸集",
     "xrefs": [],
     "constraints": [],
-    "parameters": []
+    "parameters": [],
+    "block_definition_attributes": [],
+    "block_ref_attributes": [],
+    "dimension_associations": [],
+    "dimension_styles": [
+      {
+        "name": "Standard",
+        "text_height": 10.0,
+        "arrow_size": 6.0,
+        "extension_offset": 3.0,
+        "extension_overshoot": 4.0,
+        "decimal_places": 2
+      }
+    ],
+    "current_dimension_style": "Standard",
+    "pdf_underlay_pages": [],
+    "hatch_patterns": []
   },
   "geometry": {
     "file": "geometry.bin",

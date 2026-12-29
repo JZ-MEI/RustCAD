@@ -7,10 +7,12 @@
 pub mod camera;
 pub mod grid;
 pub mod line_renderer;
+pub mod pdf_underlay;
 pub mod scene;
 pub mod tessellate;
 
 pub use camera::Camera2d;
 pub use line_renderer::{CadPaintCallback, LineRenderer, lineweight_to_logical_px};
+pub use pdf_underlay::{PdfPageInfo, pdf_page_info, render_pdf_page};
 pub use scene::{ImageRaster, SceneEntity, SceneImage, SceneSnapshot, SceneText};
 pub use tessellate::{arc_segment_count, tessellate_geometry};

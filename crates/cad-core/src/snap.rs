@@ -5,9 +5,10 @@
 
 use crate::doc::{Document, EntityId, Geometry};
 use crate::geom::{Aabb, Point2, distance, pt};
+use serde::{Deserialize, Serialize};
 
 /// 捕捉类型。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum SnapType {
     Endpoint,
     Midpoint,
@@ -56,6 +57,8 @@ impl SnapOptions {
 pub struct SnapResult {
     pub point: Point2,
     pub kind: SnapType,
+    /// 捕捉点所属实体（用于创建关联标注；交点捕捉可能为空）。
+    pub entity: Option<EntityId>,
 }
 
 /// 参与交点计算的最大候选实体数（避免光标附近实体过多时组合爆炸）。
@@ -109,8 +112,9 @@ pub fn snap(
         candidates.truncate(MAX_INTERSECTION_CANDIDATES);
     }
 
-    let mut best: Option<(f64, SnapType, Point2)> = None;
+    let mut best: Option<(f64, SnapType, Point2, Option<EntityId>)> = None;
     let tie_eps = 1e-9 * (1.0 + tolerance);
+    let current_entity: std::cell::Cell<Option<EntityId>> = std::cell::Cell::new(None);
     let mut consider = |point: Point2, kind: SnapType| {
         if !(point.x.is_finite() && point.y.is_finite()) {
             return;
@@ -121,7 +125,7 @@ pub fn snap(
         }
         let replace = match best {
             None => true,
-            Some((best_d, best_kind, _)) => {
+            Some((best_d, best_kind, _, _)) => {
                 if d + tie_eps < best_d {
                     true
                 } else if (d - best_d).abs() <= tie_eps {
@@ -132,11 +136,12 @@ pub fn snap(
             }
         };
         if replace {
-            best = Some((d, kind, point));
+            best = Some((d, kind, point, current_entity.get()));
         }
     };
 
-    for (_, geometry) in &candidates {
+    for (entity_id, geometry) in &candidates {
+        current_entity.set(Some(*entity_id));
         match geometry {
             Geometry::Line(segment) => {
                 if options.endpoint {
@@ -254,6 +259,7 @@ pub fn snap(
     }
 
     if options.intersection {
+        current_entity.set(None);
         for i in 0..candidates.len() {
             for j in (i + 1)..candidates.len() {
                 let (_, a) = &candidates[i];
@@ -265,5 +271,9 @@ pub fn snap(
         }
     }
 
-    best.map(|(_, kind, point)| SnapResult { point, kind })
+    best.map(|(_, kind, point, entity)| SnapResult {
+        point,
+        kind,
+        entity,
+    })
 }

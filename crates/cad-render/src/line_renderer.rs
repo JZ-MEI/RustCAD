@@ -429,6 +429,8 @@ struct TextCacheKey {
     content: String,
     size_bits: u32,
     color: [u8; 4],
+    font_family: String,
+    italic: bool,
 }
 
 /// 文字排版缓存容量上限（不同内容/字号/颜色的组合数），避免无限占用内存。
@@ -888,7 +890,8 @@ impl LineRenderer {
                 if !(sx.is_finite() && sy.is_finite()) {
                     continue;
                 }
-                let width = estimate_text_width(&text.content, size_px as f64) as f32;
+                let width =
+                    estimate_text_width(&text.content, size_px as f64) as f32 * text.width_factor;
                 let height = size_px * 1.25;
                 let left = sx as f32 - width * 0.5;
                 let top = sy as f32 - height * 0.5;
@@ -907,6 +910,8 @@ impl LineRenderer {
                     content: text.content.clone(),
                     size_bits: size_px.to_bits(),
                     color: [text.color.r, text.color.g, text.color.b, alpha],
+                    font_family: text.font_family.clone(),
+                    italic: text.oblique_angle.abs() > 1.0e-4,
                 });
                 colors.push(color);
                 positions.push((left, top));
@@ -936,7 +941,13 @@ impl LineRenderer {
             buffer.set_size(&mut text_engine.font_system, None, None);
             let color =
                 glyphon::Color::rgba(key.color[0], key.color[1], key.color[2], key.color[3]);
-            let attrs = glyphon::Attrs::new().color(color);
+            let mut attrs = glyphon::Attrs::new().color(color);
+            if !key.font_family.is_empty() {
+                attrs = attrs.family(glyphon::Family::Name(&key.font_family));
+            }
+            if key.italic {
+                attrs = attrs.style(glyphon::Style::Italic);
+            }
             buffer.set_text(
                 &mut text_engine.font_system,
                 &key.content,

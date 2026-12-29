@@ -1799,6 +1799,7 @@ pub(crate) fn execute_tool(
                     axis,
                 },
                 style: parse_dimension_style(args)?,
+                associations: Vec::new(),
             };
             add_geometry_tool(doc, ctx, args, Geometry::Dimension(dim))
         }
@@ -1823,6 +1824,7 @@ pub(crate) fn execute_tool(
             let dim = Dimension {
                 kind,
                 style: parse_dimension_style(args)?,
+                associations: Vec::new(),
             };
             add_geometry_tool(doc, ctx, args, Geometry::Dimension(dim))
         }
@@ -1842,6 +1844,7 @@ pub(crate) fn execute_tool(
                     radius,
                 },
                 style: parse_dimension_style(args)?,
+                associations: Vec::new(),
             };
             add_geometry_tool(doc, ctx, args, Geometry::Dimension(dim))
         }

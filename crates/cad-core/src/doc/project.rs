@@ -3,7 +3,8 @@
 //! 保存时由 [`Document::to_project`](super::Document::to_project) 导出，
 //! 加载时由 [`Document::from_project`](super::Document::from_project) 重建文档。
 
-use super::block::BlockData;
+use super::annotation::{DimensionAssociationRecord, NamedDimensionStyle};
+use super::block::{BlockAttributeDefinitionRecord, BlockAttributeValueRecord, BlockData};
 use super::constraints::{Constraint, Parameter};
 use super::entity::Geometry;
 use super::layer::{Color, DEFAULT_LINE_WEIGHT, LineType};
@@ -11,6 +12,7 @@ use super::meta::{
     LayerState, Layout, LeaderStyle, Markup, NamedView, SheetEntry, TableStyle, TextStyle,
     UnitSettings, XrefRecord,
 };
+use super::shapes::{HatchPatternRecord, PdfUnderlayPageRecord};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -68,6 +70,24 @@ pub struct ProjectData {
     pub constraints: Vec<Constraint>,
     #[serde(default)]
     pub parameters: Vec<Parameter>,
+    /// 块定义属性定义（v10 新增，manifest 侧车）。
+    #[serde(default)]
+    pub block_definition_attributes: Vec<BlockAttributeDefinitionRecord>,
+    /// 块参照属性值（v10 新增，manifest 侧车）。
+    #[serde(default)]
+    pub block_ref_attributes: Vec<BlockAttributeValueRecord>,
+    /// 标注关联锚点（v10 新增，manifest 侧车）。
+    #[serde(default)]
+    pub dimension_associations: Vec<DimensionAssociationRecord>,
+    /// 命名标注样式（v10 新增）。
+    #[serde(default)]
+    pub dimension_styles: Vec<NamedDimensionStyle>,
+    #[serde(default)]
+    pub current_dimension_style: String,
+    #[serde(default)]
+    pub pdf_underlay_pages: Vec<PdfUnderlayPageRecord>,
+    #[serde(default)]
+    pub hatch_patterns: Vec<HatchPatternRecord>,
 }
 
 /// 图层的持久化表示。

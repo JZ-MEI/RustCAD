@@ -171,6 +171,13 @@ fn from_project_rejects_invalid_data() {
         xrefs: vec![],
         constraints: vec![],
         parameters: vec![],
+        block_definition_attributes: Vec::new(),
+        block_ref_attributes: Vec::new(),
+        dimension_associations: Vec::new(),
+        dimension_styles: vec![cad_core::NamedDimensionStyle::standard()],
+        current_dimension_style: "Standard".to_string(),
+        pdf_underlay_pages: Vec::new(),
+        hatch_patterns: Vec::new(),
     })
     .unwrap_err();
     assert_eq!(err, DocumentError::NoLayers);
@@ -267,6 +274,13 @@ fn from_project_rejects_invalid_data() {
         xrefs: vec![],
         constraints: vec![],
         parameters: vec![],
+        block_definition_attributes: Vec::new(),
+        block_ref_attributes: Vec::new(),
+        dimension_associations: Vec::new(),
+        dimension_styles: vec![cad_core::NamedDimensionStyle::standard()],
+        current_dimension_style: "Standard".to_string(),
+        pdf_underlay_pages: Vec::new(),
+        hatch_patterns: Vec::new(),
     };
     assert_eq!(
         Document::from_project(bad_polyline).unwrap_err(),
@@ -309,6 +323,13 @@ fn from_project_rejects_invalid_data() {
         xrefs: vec![],
         constraints: vec![],
         parameters: vec![],
+        block_definition_attributes: Vec::new(),
+        block_ref_attributes: Vec::new(),
+        dimension_associations: Vec::new(),
+        dimension_styles: vec![cad_core::NamedDimensionStyle::standard()],
+        current_dimension_style: "Standard".to_string(),
+        pdf_underlay_pages: Vec::new(),
+        hatch_patterns: Vec::new(),
     };
     assert_eq!(
         Document::from_project(bad_line).unwrap_err(),

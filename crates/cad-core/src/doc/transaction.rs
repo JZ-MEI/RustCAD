@@ -1,4 +1,8 @@
-use super::block::{BlockComponent, BlockDefinition, validate_block_components};
+use super::annotation::{Dimension, NamedDimensionStyle};
+use super::block::{
+    AttributeDefinition, BlockAttributeValue, BlockComponent, BlockDefinition,
+    validate_attribute_definitions, validate_block_components,
+};
 use super::change::ChangeSet;
 use super::constraints::{Constraint, Parameter, evaluate_parameters};
 use super::document::Document;
@@ -131,7 +135,8 @@ impl<'a> Transaction<'a> {
         if self.edits.is_empty() {
             return None;
         }
-        let edits = std::mem::take(&mut self.edits);
+        let mut edits = std::mem::take(&mut self.edits);
+        self.doc.sync_associative_dimensions(&mut edits);
         Some(self.doc.finish_edit(edits))
     }
 
@@ -406,6 +411,17 @@ impl<'a> Transaction<'a> {
         base_point: crate::geom::Point2,
         components: Vec<BlockComponent>,
     ) -> Result<Uuid, DocumentError> {
+        self.add_block_definition_with_attributes(name, base_point, components, Vec::new())
+    }
+
+    /// 新增带属性定义（ATTDEF）的块定义。
+    pub fn add_block_definition_with_attributes(
+        &mut self,
+        name: impl Into<String>,
+        base_point: crate::geom::Point2,
+        components: Vec<BlockComponent>,
+        attributes: Vec<AttributeDefinition>,
+    ) -> Result<Uuid, DocumentError> {
         let name = name.into().trim().to_string();
         if name.is_empty() {
             return Err(DocumentError::EmptyBlockName);
@@ -419,11 +435,127 @@ impl<'a> Transaction<'a> {
             return Err(DocumentError::DuplicateBlockName(name));
         }
         validate_block_components(&components)?;
-        let definition = BlockDefinition::new(name, base_point, components)?;
+        validate_attribute_definitions(&attributes)?;
+        let definition =
+            BlockDefinition::new_with_attributes(name, base_point, components, attributes)?;
         let uuid = definition.persistent_id();
         self.doc.raw_put_block(uuid, Some(definition.clone()));
         self.edits.push(Edit::BlockAdded { block: definition });
         Ok(uuid)
+    }
+
+    /// 替换块定义的属性定义列表（保留块 UUID、名称、基点与组件）。
+    pub fn set_block_definition_attributes(
+        &mut self,
+        uuid: Uuid,
+        attributes: Vec<AttributeDefinition>,
+    ) -> Result<(), DocumentError> {
+        validate_attribute_definitions(&attributes)?;
+        let before = self
+            .doc
+            .blocks
+            .get(&uuid)
+            .cloned()
+            .ok_or(DocumentError::BlockNotFound(uuid))?;
+        let mut after = before.clone();
+        after.set_attributes(attributes)?;
+        self.doc.raw_put_block(uuid, Some(after.clone()));
+        self.edits.push(Edit::BlockChanged { before, after });
+        Ok(())
+    }
+
+    /// 设置块参照上某个属性标签的值（不存在则新增；标签需在块属性定义中或已存在）。
+    pub fn set_block_attribute_value(
+        &mut self,
+        id: EntityId,
+        tag: &str,
+        value: impl Into<String>,
+    ) -> Result<(), DocumentError> {
+        let tag = tag.trim();
+        if tag.is_empty() {
+            return Err(DocumentError::InvalidBlock("attribute tag is empty"));
+        }
+        let before = self.entity_clone(id)?;
+        let Geometry::Block(mut block_ref) = before.geometry.clone() else {
+            return Err(DocumentError::InvalidBlock(
+                "entity is not a block reference",
+            ));
+        };
+        let definition = self
+            .doc
+            .blocks
+            .get(&block_ref.block)
+            .ok_or(DocumentError::BlockNotFound(block_ref.block))?;
+        let canonical = definition
+            .attributes
+            .iter()
+            .find(|attr| attr.tag.trim().eq_ignore_ascii_case(tag))
+            .map(|attr| attr.tag.trim().to_string())
+            .or_else(|| {
+                block_ref
+                    .attributes
+                    .iter()
+                    .find(|item| item.tag.trim().eq_ignore_ascii_case(tag))
+                    .map(|item| item.tag.trim().to_string())
+            })
+            .ok_or(DocumentError::InvalidBlock("unknown block attribute tag"))?;
+        let value = value.into();
+        if let Some(existing) = block_ref
+            .attributes
+            .iter_mut()
+            .find(|item| item.tag.eq_ignore_ascii_case(&canonical))
+        {
+            if existing.value == value {
+                return Ok(());
+            }
+            existing.value = value;
+        } else {
+            block_ref.attributes.push(BlockAttributeValue {
+                tag: canonical,
+                value,
+            });
+        }
+        let after = Entity {
+            geometry: Geometry::Block(block_ref),
+            ..before.clone()
+        };
+        self.doc.raw_put_entity(id, Some(after.clone()));
+        self.edits.push(Edit::EntityChanged { id, before, after });
+        Ok(())
+    }
+
+    /// 设置标注的关联锚点；空列表表示取消关联。
+    pub fn set_dimension_associations(
+        &mut self,
+        id: EntityId,
+        associations: Vec<super::annotation::DimensionLink>,
+    ) -> Result<(), DocumentError> {
+        for link in &associations {
+            if !(link.point.x.is_finite() && link.point.y.is_finite()) {
+                return Err(DocumentError::NonFiniteGeometry);
+            }
+        }
+        let before = self.entity_clone(id)?;
+        let Geometry::Dimension(mut dimension) = before.geometry.clone() else {
+            return Err(DocumentError::InvalidAnnotation(
+                "entity is not a dimension",
+            ));
+        };
+        if dimension.associations == associations {
+            return Ok(());
+        }
+        dimension.associations = associations;
+        let after = Entity {
+            geometry: Geometry::Dimension(Dimension {
+                kind: dimension.kind,
+                style: dimension.style,
+                associations: dimension.associations,
+            }),
+            ..before.clone()
+        };
+        self.doc.raw_put_entity(id, Some(after.clone()));
+        self.edits.push(Edit::EntityChanged { id, before, after });
+        Ok(())
     }
 
     /// 删除块定义；仍被实体引用时拒绝。
@@ -463,6 +595,7 @@ impl<'a> Transaction<'a> {
             name: before.name.clone(),
             base_point: before.base_point,
             components,
+            attributes: before.attributes.clone(),
         };
         self.doc.raw_put_block(uuid, Some(after.clone()));
         self.edits.push(Edit::BlockChanged { before, after });
@@ -821,6 +954,70 @@ impl<'a> Transaction<'a> {
             .ok_or(DocumentError::InvalidAnnotation("text style not found"))?;
         self.update_meta(|meta| {
             meta.current_text_style = canonical;
+            Ok(())
+        })
+    }
+
+    pub fn save_dimension_style(
+        &mut self,
+        style: NamedDimensionStyle,
+    ) -> Result<(), DocumentError> {
+        style.validate()?;
+        self.update_meta(|meta| {
+            let name = style.name.trim().to_string();
+            let mut style = style;
+            style.name = name.clone();
+            if let Some(existing) = meta
+                .dimension_styles
+                .iter_mut()
+                .find(|s| s.name.eq_ignore_ascii_case(&name))
+            {
+                *existing = style;
+            } else {
+                meta.dimension_styles.push(style);
+            }
+            Ok(())
+        })
+    }
+
+    pub fn remove_dimension_style(&mut self, name: &str) -> Result<(), DocumentError> {
+        let needle = name.trim().to_string();
+        if needle.eq_ignore_ascii_case("Standard") {
+            return Err(DocumentError::InvalidAnnotation(
+                "cannot remove Standard dimension style",
+            ));
+        }
+        if self
+            .doc
+            .meta
+            .current_dimension_style
+            .eq_ignore_ascii_case(&needle)
+        {
+            return Err(DocumentError::InvalidAnnotation(
+                "cannot remove current dimension style",
+            ));
+        }
+        self.update_meta(|meta| {
+            meta.dimension_styles
+                .retain(|s| !s.name.eq_ignore_ascii_case(&needle));
+            Ok(())
+        })
+    }
+
+    pub fn set_current_dimension_style(&mut self, name: &str) -> Result<(), DocumentError> {
+        let needle = name.trim();
+        let canonical = self
+            .doc
+            .meta
+            .dimension_styles
+            .iter()
+            .find(|s| s.name.eq_ignore_ascii_case(needle))
+            .map(|s| s.name.clone())
+            .ok_or(DocumentError::InvalidAnnotation(
+                "dimension style not found",
+            ))?;
+        self.update_meta(|meta| {
+            meta.current_dimension_style = canonical;
             Ok(())
         })
     }

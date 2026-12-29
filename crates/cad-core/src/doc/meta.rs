@@ -1,7 +1,10 @@
 //! 文档元数据：图形单位、命名视图与图层状态。
 
+use super::annotation::{DimensionAssociationRecord, NamedDimensionStyle};
+use super::block::{BlockAttributeDefinitionRecord, BlockAttributeValueRecord};
 use super::constraints::{Constraint, Parameter, evaluate_parameters};
 use super::layer::{Color, LineType, is_valid_lineweight, is_valid_transparency};
+use super::shapes::{HatchPatternRecord, PdfUnderlayPageRecord};
 use crate::error::DocumentError;
 use crate::geom::Point2;
 use serde::{Deserialize, Serialize};
@@ -202,6 +205,9 @@ fn default_width_factor() -> f64 {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TextStyle {
     pub name: String,
+    /// 字体族名称（为空表示使用系统默认字体）。
+    #[serde(default)]
+    pub font_family: String,
     #[serde(default)]
     pub height: f64,
     #[serde(default = "default_width_factor")]
@@ -214,6 +220,7 @@ impl TextStyle {
     pub fn standard() -> Self {
         Self {
             name: "Standard".to_string(),
+            font_family: String::new(),
             height: 0.0,
             width_factor: 1.0,
             oblique_angle: 0.0,
@@ -229,6 +236,11 @@ impl TextStyle {
         if !self.height.is_finite() || self.height < 0.0 {
             return Err(DocumentError::InvalidAnnotation(
                 "text style height must be non-negative",
+            ));
+        }
+        if self.font_family.chars().any(|c| c.is_control()) || self.font_family.len() > 128 {
+            return Err(DocumentError::InvalidAnnotation(
+                "text style font family is invalid",
             ));
         }
         if !(self.width_factor.is_finite() && self.width_factor > 0.0) {
@@ -489,6 +501,30 @@ pub struct DocumentMeta {
     pub constraints: Vec<Constraint>,
     #[serde(default)]
     pub parameters: Vec<Parameter>,
+    /// 块定义属性定义（v10 新增，manifest 侧车记录）。
+    #[serde(default)]
+    pub block_definition_attributes: Vec<BlockAttributeDefinitionRecord>,
+    /// 块参照属性值（v10 新增，manifest 侧车记录）。
+    #[serde(default)]
+    pub block_ref_attributes: Vec<BlockAttributeValueRecord>,
+    /// 标注关联锚点（v10 新增，manifest 侧车记录）。
+    #[serde(default)]
+    pub dimension_associations: Vec<DimensionAssociationRecord>,
+    /// 命名标注样式（v10 新增）。
+    #[serde(default = "default_dimension_styles")]
+    pub dimension_styles: Vec<NamedDimensionStyle>,
+    #[serde(default = "default_style_name")]
+    pub current_dimension_style: String,
+    /// PDF 底图页码（v11 新增，manifest 侧车记录）。
+    #[serde(default)]
+    pub pdf_underlay_pages: Vec<PdfUnderlayPageRecord>,
+    /// HATCH 图案与孤岛（v11 新增，manifest 侧车记录）。
+    #[serde(default)]
+    pub hatch_patterns: Vec<HatchPatternRecord>,
+}
+
+fn default_dimension_styles() -> Vec<NamedDimensionStyle> {
+    vec![NamedDimensionStyle::standard()]
 }
 
 impl Default for DocumentMeta {
@@ -511,6 +547,13 @@ impl Default for DocumentMeta {
             xrefs: Vec::new(),
             constraints: Vec::new(),
             parameters: Vec::new(),
+            block_definition_attributes: Vec::new(),
+            block_ref_attributes: Vec::new(),
+            dimension_associations: Vec::new(),
+            dimension_styles: default_dimension_styles(),
+            current_dimension_style: default_style_name(),
+            pdf_underlay_pages: Vec::new(),
+            hatch_patterns: Vec::new(),
         }
     }
 }
@@ -649,6 +692,26 @@ impl DocumentMeta {
             .map_err(|_| DocumentError::InvalidAnnotation("invalid parameter expression"))?;
         for constraint in &self.constraints {
             constraint.validate()?;
+        }
+        names.clear();
+        for style in &self.dimension_styles {
+            style.validate()?;
+            check_unique(
+                !names
+                    .iter()
+                    .any(|n| n.eq_ignore_ascii_case(style.name.trim())),
+            )?;
+            names.push(style.name.trim().to_string());
+        }
+        if self.dimension_styles.is_empty()
+            || !self.dimension_styles.iter().any(|s| {
+                s.name
+                    .eq_ignore_ascii_case(self.current_dimension_style.trim())
+            })
+        {
+            return Err(DocumentError::InvalidAnnotation(
+                "current dimension style is missing",
+            ));
         }
         Ok(())
     }

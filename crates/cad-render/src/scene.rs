@@ -42,6 +42,12 @@ pub struct SceneText {
     pub color: Color,
     /// 透明度：0 = 不透明，1 = 完全透明。
     pub transparency: f32,
+    /// 字体族（空字符串表示系统默认字体）。
+    pub font_family: String,
+    /// 宽度因子（1.0 为正常宽度）。
+    pub width_factor: f32,
+    /// 倾斜角（弧度，0 为不倾斜）。
+    pub oblique_angle: f32,
 }
 
 /// 解码后的光栅图像像素（RGBA8）。
@@ -136,6 +142,29 @@ fn load_raster(path: &str) -> Option<Arc<ImageRaster>> {
     Some(raster)
 }
 
+/// PDF 底图缓存渲染宽度（像素）。
+const PDF_RASTER_WIDTH: u32 = 1600;
+
+fn load_pdf_raster(path: &str, page: u32) -> Option<Arc<ImageRaster>> {
+    let file_path = PathBuf::from(path);
+    let modified = std::fs::metadata(&file_path).ok()?.modified().ok()?;
+    let key = format!("pdf:{page}:{path}");
+    if let Some((stamp, raster)) = raster_cache().lock().ok()?.entries.get(&key) {
+        if *stamp == modified {
+            return Some(raster.clone());
+        }
+    }
+    let raster = Arc::new(crate::pdf_underlay::render_pdf_page(
+        path,
+        page,
+        PDF_RASTER_WIDTH,
+    )?);
+    if let Ok(mut cache) = raster_cache().lock() {
+        cache.insert(key, modified, raster.clone());
+    }
+    Some(raster)
+}
+
 /// 某一时刻文档可见内容的只读快照。
 ///
 /// `id` 全局单调递增，用于渲染器判断快照是否被替换（比修订号可靠，
@@ -159,6 +188,18 @@ impl SceneSnapshot {
 
     /// 同 [`Self::from_document`]，但对文字内容应用 `transform`（如展开字段）。
     pub fn from_document_with(doc: &Document, transform: impl Fn(&str) -> String) -> Self {
+        let current_text_style = doc.current_text_style();
+        let font_family = current_text_style
+            .map(|style| style.font_family.clone())
+            .unwrap_or_default();
+        let width_factor = current_text_style
+            .map(|style| style.width_factor as f32)
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .unwrap_or(1.0);
+        let oblique_angle = current_text_style
+            .map(|style| (style.oblique_angle.to_radians()) as f32)
+            .filter(|value| value.is_finite())
+            .unwrap_or(0.0);
         let mut texts = Vec::new();
         let mut entities = Vec::new();
         let mut images = Vec::new();
@@ -174,7 +215,12 @@ impl SceneSnapshot {
             };
             for (geometry, resolved) in doc.flatten_styled(entity.geometry(), style) {
                 if let Geometry::Image(image) = &geometry {
-                    if let Some(raster) = load_raster(&image.path) {
+                    let raster = if image.is_pdf_underlay() {
+                        load_pdf_raster(&image.path, image.pdf_page_index())
+                    } else {
+                        load_raster(&image.path)
+                    };
+                    if let Some(raster) = raster {
                         images.push(SceneImage {
                             corners: image.corners(),
                             raster,
@@ -189,6 +235,9 @@ impl SceneSnapshot {
                         content: transform(&text.content),
                         color: resolved.color,
                         transparency: resolved.transparency,
+                        font_family: font_family.clone(),
+                        width_factor,
+                        oblique_angle,
                     }),
                     Geometry::Dimension(dimension) => {
                         let graphics = dimension.graphics();
@@ -198,6 +247,9 @@ impl SceneSnapshot {
                             content: transform(&graphics.text),
                             color: resolved.color,
                             transparency: resolved.transparency,
+                            font_family: font_family.clone(),
+                            width_factor,
+                            oblique_angle,
                         });
                     }
                     Geometry::Leader(leader) => {
@@ -207,6 +259,9 @@ impl SceneSnapshot {
                             content: transform(&leader.text),
                             color: resolved.color,
                             transparency: resolved.transparency,
+                            font_family: font_family.clone(),
+                            width_factor,
+                            oblique_angle,
                         });
                     }
                     _ => {}

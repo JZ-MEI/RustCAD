@@ -1,10 +1,19 @@
-use super::block::{BlockComponent, BlockData, BlockDefinition};
+use super::annotation::{
+    Dimension, DimensionAssociationRecord, DimensionKind, DimensionLink, DimensionLinkRole,
+    NamedDimensionStyle, Text,
+};
+use super::block::{
+    AttributeDefinition, BlockAttributeDefinitionRecord, BlockAttributeValue,
+    BlockAttributeValueRecord, BlockComponent, BlockData, BlockDefinition, BlockRef,
+    validate_attribute_definitions,
+};
 use super::change::{ChangeSet, ChangeSource, Revision};
 use super::constraints::{Constraint, Parameter};
 use super::entity::{Entity, EntityId, EntityStyle, Geometry};
 use super::layer::{Color, Layer, LayerId, LineType, is_valid_lineweight, is_valid_transparency};
 use super::meta::{DocumentMeta, LeaderStyle, Markup, TableStyle, TextStyle};
 use super::project::{EntityData, EntityStyleData, LayerData, ProjectData};
+use super::shapes::{HatchPatternRecord, PdfUnderlayPageRecord};
 use super::transaction::{Edit, Transaction};
 use crate::error::DocumentError;
 use crate::geom::{Aabb, Point2, Transform2};
@@ -57,6 +66,25 @@ pub struct ResolvedStyle {
     pub lineweight: f32,
     /// 透明度：0 = 不透明，1 = 完全透明。
     pub transparency: f32,
+}
+
+/// 解析块属性定义对应的文字实体：优先使用块参照上的值，否则回退到默认值。
+fn block_attribute_text(
+    _definition: &BlockDefinition,
+    block_ref: &BlockRef,
+    attribute: &AttributeDefinition,
+) -> Option<Text> {
+    if !attribute.visible {
+        return None;
+    }
+    let value = block_ref
+        .attribute_value(&attribute.tag)
+        .unwrap_or(attribute.default_value.as_str());
+    if value.trim().is_empty() {
+        return None;
+    }
+    let text = Text::new(attribute.position, attribute.height, value.to_string());
+    text.validate().ok().map(|()| text)
 }
 
 impl Document {
@@ -235,6 +263,18 @@ impl Document {
         })
     }
 
+    pub fn dimension_styles(&self) -> &[NamedDimensionStyle] {
+        &self.meta.dimension_styles
+    }
+
+    pub fn current_dimension_style(&self) -> Option<&NamedDimensionStyle> {
+        self.meta.dimension_styles.iter().find(|style| {
+            style
+                .name
+                .eq_ignore_ascii_case(self.meta.current_dimension_style.trim())
+        })
+    }
+
     pub fn layouts(&self) -> &[super::meta::Layout] {
         &self.meta.layouts
     }
@@ -296,6 +336,17 @@ impl Document {
                                 out,
                             );
                         }
+                        for attribute in &definition.attributes {
+                            if let Some(text) =
+                                block_attribute_text(definition, block_ref, attribute)
+                            {
+                                if let Some(transformed) =
+                                    Geometry::Text(text).try_transformed(&combined)
+                                {
+                                    out.push(transformed);
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -305,6 +356,24 @@ impl Document {
                 }
             }
         }
+    }
+
+    /// 展开单个块参照上可见的属性文字（已按块参照变换到世界坐标）。
+    pub fn expanded_block_attribute_geometries(&self, block_ref: &BlockRef) -> Vec<Geometry> {
+        let Some(definition) = self.blocks.get(&block_ref.block) else {
+            return Vec::new();
+        };
+        let mut out = Vec::new();
+        for attribute in &definition.attributes {
+            if let Some(text) = block_attribute_text(definition, block_ref, attribute) {
+                if let Some(transformed) =
+                    Geometry::Text(text).try_transformed(&block_ref.transform)
+                {
+                    out.push(transformed);
+                }
+            }
+        }
+        out
     }
 
     /// 把块参照展开为世界坐标的基本几何列表（非块几何返回自身副本）。
@@ -371,6 +440,17 @@ impl Document {
                                     depth + 1,
                                     out,
                                 );
+                            }
+                        }
+                        for attribute in &definition.attributes {
+                            if let Some(text) =
+                                block_attribute_text(definition, block_ref, attribute)
+                            {
+                                if let Some(transformed) =
+                                    Geometry::Text(text).try_transformed(&combined)
+                                {
+                                    out.push((transformed, style));
+                                }
                             }
                         }
                     }
@@ -491,6 +571,55 @@ impl Document {
         let mut blocks: Vec<BlockData> =
             self.blocks.values().map(BlockDefinition::to_data).collect();
         blocks.sort_by(|a, b| a.name.cmp(&b.name));
+        let mut block_definition_attributes: Vec<BlockAttributeDefinitionRecord> = self
+            .blocks
+            .values()
+            .filter(|block| !block.attributes.is_empty())
+            .map(|block| BlockAttributeDefinitionRecord {
+                block: block.persistent_id,
+                attributes: block.attributes.clone(),
+            })
+            .collect();
+        block_definition_attributes.sort_by_key(|record| record.block);
+        let mut block_ref_attributes: Vec<BlockAttributeValueRecord> = Vec::new();
+        let mut dimension_associations: Vec<DimensionAssociationRecord> = Vec::new();
+        let mut pdf_underlay_pages: Vec<PdfUnderlayPageRecord> = Vec::new();
+        let mut hatch_patterns: Vec<HatchPatternRecord> = Vec::new();
+        for (_, entity) in self.entities() {
+            match &entity.geometry {
+                Geometry::Image(image) if image.is_pdf_underlay() => {
+                    pdf_underlay_pages.push(PdfUnderlayPageRecord {
+                        entity: entity.persistent_id,
+                        page: image.pdf_page_index(),
+                    });
+                }
+                Geometry::Hatch(hatch)
+                    if !hatch.pattern.is_empty()
+                        || !hatch.islands.is_empty()
+                        || hatch.island_mode != crate::doc::shapes::IslandMode::Normal =>
+                {
+                    hatch_patterns.push(HatchPatternRecord {
+                        entity: entity.persistent_id,
+                        pattern: hatch.pattern.clone(),
+                        islands: hatch.islands.clone(),
+                        island_mode: hatch.island_mode,
+                    });
+                }
+                Geometry::Block(block_ref) if !block_ref.attributes.is_empty() => {
+                    block_ref_attributes.push(BlockAttributeValueRecord {
+                        entity: entity.persistent_id,
+                        attributes: block_ref.attributes.clone(),
+                    });
+                }
+                Geometry::Dimension(dimension) if !dimension.associations.is_empty() => {
+                    dimension_associations.push(DimensionAssociationRecord {
+                        entity: entity.persistent_id,
+                        links: dimension.associations.clone(),
+                    });
+                }
+                _ => {}
+            }
+        }
         ProjectData {
             default_layer: self
                 .layer(self.default_layer)
@@ -517,6 +646,13 @@ impl Document {
             xrefs: self.meta.xrefs.clone(),
             constraints: self.meta.constraints.clone(),
             parameters: self.meta.parameters.clone(),
+            block_definition_attributes,
+            block_ref_attributes,
+            dimension_associations,
+            dimension_styles: self.meta.dimension_styles.clone(),
+            current_dimension_style: self.meta.current_dimension_style.clone(),
+            pdf_underlay_pages,
+            hatch_patterns,
         }
     }
 
@@ -596,6 +732,52 @@ impl Document {
             );
         }
 
+        let mut block_attr_defs: HashMap<Uuid, Vec<AttributeDefinition>> = HashMap::new();
+        for record in &data.block_definition_attributes {
+            validate_attribute_definitions(&record.attributes)?;
+            block_attr_defs.insert(record.block, record.attributes.clone());
+        }
+        let mut block_attr_values: HashMap<Uuid, Vec<BlockAttributeValue>> = HashMap::new();
+        for record in &data.block_ref_attributes {
+            for value in &record.attributes {
+                if value.tag.trim().is_empty() || value.tag.chars().any(|c| c.is_control()) {
+                    return Err(DocumentError::InvalidBlock("attribute tag is invalid"));
+                }
+            }
+            block_attr_values.insert(record.entity, record.attributes.clone());
+        }
+        let mut dimension_links: HashMap<Uuid, Vec<DimensionLink>> = HashMap::new();
+        for record in &data.dimension_associations {
+            for link in &record.links {
+                if !(link.point.x.is_finite() && link.point.y.is_finite()) {
+                    return Err(DocumentError::NonFiniteGeometry);
+                }
+            }
+            dimension_links.insert(record.entity, record.links.clone());
+        }
+        let mut pdf_pages: HashMap<Uuid, u32> = HashMap::new();
+        for record in &data.pdf_underlay_pages {
+            pdf_pages.insert(record.entity, record.page);
+        }
+        let mut hatch_records: HashMap<Uuid, HatchPatternRecord> = HashMap::new();
+        for record in &data.hatch_patterns {
+            if record.pattern.chars().any(|c| c.is_control()) || record.pattern.len() > 64 {
+                return Err(DocumentError::InvalidAnnotation(
+                    "hatch pattern name is invalid",
+                ));
+            }
+            for island in &record.islands {
+                if island.len() < 3 {
+                    return Err(DocumentError::InvalidAnnotation(
+                        "hatch island boundary needs at least 3 points",
+                    ));
+                }
+                if island.iter().any(|p| !(p.x.is_finite() && p.y.is_finite())) {
+                    return Err(DocumentError::NonFiniteGeometry);
+                }
+            }
+            hatch_records.insert(record.entity, record.clone());
+        }
         let mut meta = DocumentMeta {
             units: data.units,
             named_views: data.named_views,
@@ -614,6 +796,13 @@ impl Document {
             xrefs: data.xrefs,
             constraints: data.constraints,
             parameters: data.parameters,
+            block_definition_attributes: Vec::new(),
+            block_ref_attributes: Vec::new(),
+            dimension_associations: Vec::new(),
+            dimension_styles: data.dimension_styles,
+            current_dimension_style: data.current_dimension_style,
+            pdf_underlay_pages: Vec::new(),
+            hatch_patterns: Vec::new(),
         };
         // 旧版本/缺失样式时补全 Standard
         if meta.text_styles.is_empty() {
@@ -645,6 +834,15 @@ impl Document {
         {
             meta.current_table_style = meta.table_styles[0].name.clone();
         }
+        if meta.dimension_styles.is_empty() {
+            meta.dimension_styles.push(NamedDimensionStyle::standard());
+        }
+        if !meta.dimension_styles.iter().any(|s| {
+            s.name
+                .eq_ignore_ascii_case(meta.current_dimension_style.trim())
+        }) {
+            meta.current_dimension_style = meta.dimension_styles[0].name.clone();
+        }
         if !meta.current_layout.trim().is_empty()
             && !meta
                 .layouts
@@ -672,22 +870,54 @@ impl Document {
                 return Err(DocumentError::DuplicatePersistentId(block_data.id));
             }
             let normalized = BlockData { name, ..block_data };
-            let definition = BlockDefinition::from_data(normalized)?;
+            let mut definition = BlockDefinition::from_data(normalized)?;
+            if let Some(attributes) = block_attr_defs.remove(&definition.persistent_id()) {
+                definition.set_attributes(attributes)?;
+            }
+            if definition.components().is_empty() && definition.attributes().is_empty() {
+                return Err(DocumentError::InvalidBlock(
+                    "block must contain at least one entity",
+                ));
+            }
             blocks.insert(definition.persistent_id(), definition);
         }
 
         let mut entities: SlotMap<EntityId, Option<Entity>> = SlotMap::with_key();
         let mut entity_uuids: HashMap<Uuid, EntityId> = HashMap::new();
         for entity in &data.entities {
-            entity.geometry.validate()?;
-            if let Geometry::Block(block_ref) = &entity.geometry {
-                if !blocks.contains_key(&block_ref.block) {
-                    return Err(DocumentError::BlockNotFound(block_ref.block));
-                }
-            }
             if entity_uuids.contains_key(&entity.id) {
                 return Err(DocumentError::DuplicatePersistentId(entity.id));
             }
+            let mut geometry = entity.geometry.clone();
+            match &mut geometry {
+                Geometry::Block(block_ref) => {
+                    if !blocks.contains_key(&block_ref.block) {
+                        return Err(DocumentError::BlockNotFound(block_ref.block));
+                    }
+                    if let Some(attributes) = block_attr_values.remove(&entity.id) {
+                        block_ref.attributes = attributes;
+                    }
+                }
+                Geometry::Dimension(dimension) => {
+                    if let Some(links) = dimension_links.remove(&entity.id) {
+                        dimension.associations = links;
+                    }
+                }
+                Geometry::Image(image) => {
+                    if let Some(page) = pdf_pages.get(&entity.id) {
+                        image.pdf_page = Some(*page);
+                    }
+                }
+                Geometry::Hatch(hatch) => {
+                    if let Some(record) = hatch_records.get(&entity.id) {
+                        hatch.pattern = record.pattern.clone();
+                        hatch.islands = record.islands.clone();
+                        hatch.island_mode = record.island_mode;
+                    }
+                }
+                _ => {}
+            }
+            geometry.validate()?;
             let layer = *layer_uuids
                 .get(&entity.layer)
                 .ok_or(DocumentError::UnknownLayer(entity.layer))?;
@@ -696,7 +926,7 @@ impl Document {
                 persistent_id: entity.id,
                 layer,
                 style,
-                geometry: entity.geometry.clone(),
+                geometry,
             }));
             entity_uuids.insert(entity.id, id);
         }
@@ -740,6 +970,337 @@ impl Document {
     }
 
     /// 撤销最近一次提交的事务；无可撤销内容时返回 `None`。
+    /// 同步所有关联标注：当被关联实体几何变化后，重新解析锚点并更新标注几何。
+    /// 由事务提交时调用，更新操作会并入同一撤销步骤。
+    pub(crate) fn sync_associative_dimensions(&mut self, edits: &mut Vec<Edit>) {
+        let dimension_ids: Vec<EntityId> = self
+            .entities()
+            .filter_map(|(id, entity)| match &entity.geometry {
+                Geometry::Dimension(dimension) if !dimension.associations.is_empty() => Some(id),
+                _ => None,
+            })
+            .collect();
+        for id in dimension_ids {
+            let Some(before) = self.entity(id).cloned() else {
+                continue;
+            };
+            let Geometry::Dimension(dimension) = before.geometry.clone() else {
+                continue;
+            };
+            let mut links = dimension.associations.clone();
+            let original_links = links.clone();
+            let mut new_kind = dimension.kind;
+            // 先移除指向已删除实体的关联，并刷新点类锚点
+            links.retain(|link| self.entity_by_uuid(link.entity).is_some());
+            for link in &mut links {
+                if link.role == DimensionLinkRole::Target {
+                    continue;
+                }
+                let Some(entity_id) = self.entity_by_uuid(link.entity) else {
+                    continue;
+                };
+                let Some(entity) = self.entity(entity_id) else {
+                    continue;
+                };
+                if let Some(snap) = link.snap {
+                    if let Some(point) =
+                        self.resolve_link_point(entity.geometry(), snap, link.point)
+                    {
+                        link.point = point;
+                    }
+                }
+            }
+            match &mut new_kind {
+                DimensionKind::Linear { p1, p2, .. } => {
+                    if let Some(point) = links
+                        .iter()
+                        .find(|l| l.role == DimensionLinkRole::Point1)
+                        .map(|l| l.point)
+                    {
+                        *p1 = point;
+                    }
+                    if let Some(point) = links
+                        .iter()
+                        .find(|l| l.role == DimensionLinkRole::Point2)
+                        .map(|l| l.point)
+                    {
+                        *p2 = point;
+                    }
+                }
+                DimensionKind::Angular { vertex, p1, p2, .. } => {
+                    if let Some(point) = links
+                        .iter()
+                        .find(|l| l.role == DimensionLinkRole::Vertex)
+                        .map(|l| l.point)
+                    {
+                        *vertex = point;
+                    }
+                    if let Some(point) = links
+                        .iter()
+                        .find(|l| l.role == DimensionLinkRole::Point1)
+                        .map(|l| l.point)
+                    {
+                        *p1 = point;
+                    }
+                    if let Some(point) = links
+                        .iter()
+                        .find(|l| l.role == DimensionLinkRole::Point2)
+                        .map(|l| l.point)
+                    {
+                        *p2 = point;
+                    }
+                }
+                DimensionKind::Ordinate { point, .. } => {
+                    if let Some(new_point) = links
+                        .iter()
+                        .find(|l| l.role == DimensionLinkRole::Point1)
+                        .map(|l| l.point)
+                    {
+                        *point = new_point;
+                    }
+                }
+                DimensionKind::Radial { center, radius, .. } => {
+                    if let Some(link) = links
+                        .iter_mut()
+                        .find(|l| l.role == DimensionLinkRole::Target)
+                    {
+                        if let Some((new_center, new_radius)) =
+                            self.resolve_circle_link(link.entity, link.point)
+                        {
+                            *center = new_center;
+                            *radius = new_radius;
+                            link.point = new_center;
+                        }
+                    }
+                }
+                DimensionKind::Diameter { center, radius, .. } => {
+                    if let Some(link) = links
+                        .iter_mut()
+                        .find(|l| l.role == DimensionLinkRole::Target)
+                    {
+                        if let Some((new_center, new_radius)) =
+                            self.resolve_circle_link(link.entity, link.point)
+                        {
+                            *center = new_center;
+                            *radius = new_radius;
+                            link.point = new_center;
+                        }
+                    }
+                }
+                DimensionKind::ArcLength {
+                    center,
+                    radius,
+                    start_angle,
+                    sweep_angle,
+                    ..
+                } => {
+                    if let Some(link) = links
+                        .iter_mut()
+                        .find(|l| l.role == DimensionLinkRole::Target)
+                    {
+                        if let Some(arc_info) = self.resolve_arc_link(link.entity, link.point) {
+                            *center = arc_info.0;
+                            *radius = arc_info.1;
+                            *start_angle = arc_info.2;
+                            *sweep_angle = arc_info.3;
+                            link.point = arc_info.0;
+                        }
+                    }
+                }
+            }
+            if new_kind == dimension.kind && links == original_links {
+                continue;
+            }
+            let after = Entity {
+                geometry: Geometry::Dimension(Dimension {
+                    kind: new_kind,
+                    style: dimension.style,
+                    associations: links,
+                }),
+                ..before.clone()
+            };
+            self.raw_put_entity(id, Some(after.clone()));
+            edits.push(Edit::EntityChanged { id, before, after });
+        }
+    }
+
+    /// 在实体（含块展开）几何中按捕捉类型寻找离旧锚点最近的新锚点。
+    fn resolve_link_point(
+        &self,
+        geometry: &Geometry,
+        snap: super::super::snap::SnapType,
+        previous: Point2,
+    ) -> Option<Point2> {
+        use super::super::snap::SnapType;
+        let flattened = self.flatten_geometry(geometry);
+        let mut best: Option<(f64, Point2)> = None;
+        let mut consider = |point: Point2| {
+            if !(point.x.is_finite() && point.y.is_finite()) {
+                return;
+            }
+            let d = crate::geom::distance(point, previous);
+            if best.is_none_or(|(best_d, _)| d < best_d) {
+                best = Some((d, point));
+            }
+        };
+        for part in &flattened {
+            match part {
+                Geometry::Line(segment) => {
+                    if snap == SnapType::Endpoint {
+                        consider(segment.start);
+                        consider(segment.end);
+                    } else if snap == SnapType::Midpoint {
+                        consider(segment.midpoint());
+                    }
+                }
+                Geometry::Circle(circle) => {
+                    if snap == SnapType::Center {
+                        consider(circle.center());
+                    }
+                }
+                Geometry::Arc(arc) => match snap {
+                    SnapType::Center => consider(arc.center()),
+                    SnapType::Endpoint => {
+                        consider(arc.start_point());
+                        consider(arc.end_point());
+                    }
+                    SnapType::Midpoint => consider(arc.point_at(0.5)),
+                    SnapType::Intersection => {}
+                },
+                Geometry::Polyline(polyline) => {
+                    if snap == SnapType::Endpoint {
+                        for &vertex in &polyline.points {
+                            consider(vertex);
+                        }
+                    } else if snap == SnapType::Midpoint {
+                        for segment in polyline.segments() {
+                            consider(segment.midpoint());
+                        }
+                    }
+                }
+                Geometry::Point(point) => {
+                    if snap == SnapType::Endpoint {
+                        consider(*point);
+                    }
+                }
+                Geometry::Ellipse(ellipse) => {
+                    if snap == SnapType::Center {
+                        consider(ellipse.center());
+                    } else if snap == SnapType::Endpoint {
+                        for t in [0.0, 0.25, 0.5, 0.75] {
+                            consider(ellipse.point_at(t));
+                        }
+                    }
+                }
+                Geometry::Spline(spline) => {
+                    if snap == SnapType::Endpoint {
+                        if let Some(&first) = spline.points.first() {
+                            consider(first);
+                        }
+                        if let Some(&last) = spline.points.last() {
+                            consider(last);
+                        }
+                    }
+                }
+                Geometry::Leader(leader) => {
+                    if snap == SnapType::Endpoint {
+                        for &point in &leader.points {
+                            consider(point);
+                        }
+                    } else if snap == SnapType::Midpoint {
+                        for pair in leader.points.windows(2) {
+                            consider(crate::geom::pt(
+                                (pair[0].x + pair[1].x) * 0.5,
+                                (pair[0].y + pair[1].y) * 0.5,
+                            ));
+                        }
+                    }
+                }
+                Geometry::Table(table) => {
+                    if snap == SnapType::Endpoint {
+                        for grip in table.grips() {
+                            consider(grip);
+                        }
+                    } else if snap == SnapType::Center {
+                        consider(table.local_to_world(crate::geom::pt(
+                            table.total_width() * 0.5,
+                            table.total_height() * 0.5,
+                        )));
+                    }
+                }
+                Geometry::Hatch(hatch) => {
+                    if snap == SnapType::Endpoint {
+                        for &vertex in &hatch.boundary {
+                            consider(vertex);
+                        }
+                    } else if snap == SnapType::Midpoint {
+                        for segment in hatch.boundary_segments() {
+                            consider(segment.midpoint());
+                        }
+                    }
+                }
+                Geometry::Image(image) => {
+                    if snap == SnapType::Endpoint {
+                        for corner in image.corners() {
+                            consider(corner);
+                        }
+                    } else if snap == SnapType::Center {
+                        consider(image.bounding_box().center());
+                    }
+                }
+                Geometry::Text(_) | Geometry::Dimension(_) | Geometry::Block(_) => {}
+            }
+        }
+        best.map(|(_, point)| point)
+    }
+
+    /// 解析整实体关联的圆/圆弧（块展开后的第一个匹配圆或圆弧，优先离旧中心最近者）。
+    fn resolve_circle_link(&self, uuid: Uuid, previous_center: Point2) -> Option<(Point2, f64)> {
+        let entity_id = self.entity_by_uuid(uuid)?;
+        let entity = self.entity(entity_id)?;
+        let flattened = self.flatten_geometry(entity.geometry());
+        let mut best: Option<(f64, Point2, f64)> = None;
+        for part in &flattened {
+            let (center, radius) = match part {
+                Geometry::Circle(circle) => (circle.center(), circle.radius()),
+                Geometry::Arc(arc) => (arc.center(), arc.radius()),
+                _ => continue,
+            };
+            let d = crate::geom::distance(center, previous_center);
+            if best.is_none_or(|(best_d, _, _)| d < best_d) {
+                best = Some((d, center, radius));
+            }
+        }
+        best.map(|(_, center, radius)| (center, radius))
+    }
+
+    fn resolve_arc_link(
+        &self,
+        uuid: Uuid,
+        previous_center: Point2,
+    ) -> Option<(Point2, f64, f64, f64)> {
+        let entity_id = self.entity_by_uuid(uuid)?;
+        let entity = self.entity(entity_id)?;
+        let flattened = self.flatten_geometry(entity.geometry());
+        let mut best: Option<(f64, Point2, f64, f64, f64)> = None;
+        for part in &flattened {
+            let Geometry::Arc(arc) = part else {
+                continue;
+            };
+            let d = crate::geom::distance(arc.center(), previous_center);
+            if best.is_none_or(|(best_d, _, _, _, _)| d < best_d) {
+                best = Some((
+                    d,
+                    arc.center(),
+                    arc.radius(),
+                    arc.start_angle(),
+                    arc.sweep_angle(),
+                ));
+            }
+        }
+        best.map(|(_, center, radius, start, sweep)| (center, radius, start, sweep))
+    }
+
     pub fn undo(&mut self) -> Option<ChangeSet> {
         let edits = self.undo_stack.pop()?;
         let _span = tracing::debug_span!(
