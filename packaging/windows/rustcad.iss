@@ -1,6 +1,6 @@
 ; RustCAD Inno Setup installer script
 #define MyAppName "RustCAD"
-#define MyAppVersion "0.8.0"
+#define MyAppVersion "0.9.0"
 #define MyAppPublisher "RustCAD"
 #define MyAppExeName "RustCAD.exe"
 
@@ -15,7 +15,7 @@ DefaultGroupName=RustCAD
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=..\..\dist
-OutputBaseFilename=RustCAD-0.8.0-win64-setup
+OutputBaseFilename=RustCAD-0.9.0-win64-setup
 SetupIconFile=rustcad.ico
 UninstallDisplayIcon={app}\rustcad.ico
 Compression=lzma2/ultra64
@@ -31,11 +31,11 @@ WizardBackColor=$00F8F6F4
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
-VersionInfoVersion=0.8.0.0
+VersionInfoVersion=0.9.0.0
 VersionInfoCompany=RustCAD
 VersionInfoDescription=RustCAD 安装程序
 VersionInfoProductName=RustCAD
-VersionInfoProductVersion=0.8.0
+VersionInfoProductVersion=0.9.0
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
