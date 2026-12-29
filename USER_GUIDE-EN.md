@@ -8,28 +8,28 @@ This guide is for users who use RustCAD for drafting, plotting, and AI/MCP workf
 
 - **Drawing & editing**: line, polyline, rectangle, circle, arc, ellipse, point, text, spline, block reference, image reference, hatch, table; move/copy/rotate/scale/mirror/offset/trim/extend/break/stretch/fillet/chamfer/array/explode/match properties/delete/undo-redo
 - **Selection & aids**: pick/box select/select all, grip editing, object snap, grid snap, ortho, polar tracking, dynamic input, command history
-- **Layers & properties**: left Layers panel (color/linetype/lineweight/transparency/visibility/lock), right Properties panel (geometry/style/multi-line text/table cell editing), text/dimension/leader/table style managers, parameters/constraint solving
-- **Annotations**: linear/aligned/angular/radial/diameter/arc-length/ordinate/continue dimensions, leader, revision cloud, hatch, table
+- **Layers & properties**: left Layers panel (color/linetype/lineweight/transparency/visibility/lock), right Properties panel (geometry/style/multi-line text/table cell editing, block attribute values and definitions), text/dimension/leader/table style managers (`STYLE`/`DIMSTYLE`/`MLEADERSTYLE`/`TABLESTYLE`), parameters/constraint solving
+- **Annotations**: linear/aligned/angular/radial/diameter/arc-length/ordinate/continue dimensions (associative dimensions created on endpoint/midpoint/center snaps or by picking circles/arcs update automatically when geometry changes; association can be removed in Properties), leader, revision cloud, hatch, table
 - **Files & data**: native `.rcad` format, DXF import (block definitions/INSERT/attributes/MTEXT, etc.) and R12 export, recent files, multi-document tabs, autosave and recovery, close/exit confirmations
-- **Printing & output**: print preview, native Windows system printing (printer/copies), Linux CUPS printing, PDF export (Chinese text to outlines, embedded images), PNG export
+- **Printing & output**: print preview, native Windows system printing (printer/copies), Linux CUPS printing, PDF export (Chinese text to outlines, embedded images), multi-page layout PDF export, PNG export
 - **UI & interaction**: multi-tab Ribbon, resizable left/right side panels, dark/light themes with multiple canvas presets, type-anywhere command entry, right-click menu, F2 command history, Space/Enter repeat last command, full shortcut set
 - **AI assistant**: OpenAI-compatible Chat Completions + tool calls, streaming output, multiple model profiles and query, confirmation for sensitive actions, stop/unread indicators
 - **MCP service**: GUI automatically starts/stops `cad-mcp`, Streamable HTTP + Bearer Token, real-time operations on the current canvas, 30 tools, port/token settings, conflict prompt and client config copy
 - **System resource monitor**: dedicated right-side panel showing system and current-process CPU, memory, disk, handles, and uptime
 - **Platforms**: Windows (installer/portable); Linux (tar.gz/deb/rpm, compatible with Debian 12+/Ubuntu 22.04+ and Rocky/RHEL 9 baselines; GUI runs on WSLg)
-- **Current limitations**: DXF import does not yet support HATCH, DIMENSION, etc. (listed in warnings); block attribute editing, associative dimensions, text style font-family/width/oblique rendering, HATCH pattern libraries/island detection, and layout/paper-space multi-page printing are not yet complete; AppImage is optional and not produced by default.
+- **Current limitations**: DXF import does not yet support HATCH, DIMENSION, etc. (listed in warnings); intersection snaps and continue dimensions are not associated yet; hatch uses a built-in library of common line patterns (custom `.pat` files and SOLID fills are not supported yet); encrypted/password-protected PDFs are not supported for underlays; on-canvas width factor only affects layout/centering (fully applied in PDF/printing) and oblique is approximated as italic; direct printing still fits model space to one page; AppImage is optional and not produced by default.
 
 ## 1. Installation & Startup
 
 ### Windows
-- Run `RustCAD-0.8.0-win64-setup.exe` and follow the wizard;
-- Or extract `RustCAD-0.8.0-win64-portable.zip` and double-click `RustCAD.exe`;
+- Run `RustCAD-0.9.0-win64-setup.exe` and follow the wizard;
+- Or extract `RustCAD-0.9.0-win64-portable.zip` and double-click `RustCAD.exe`;
 - System fonts are used on first launch; the MCP service is disabled by default and can be enabled in Settings.
 
 ### Linux
-- Debian/Ubuntu: `sudo apt install ./RustCAD-0.8.0-linux-amd64.deb`, then run `rustcad`; requires glibc ≥ 2.34 (Debian 12+ / Ubuntu 22.04+).
-- Fedora/RHEL/Rocky: `sudo dnf install ./RustCAD-0.8.0-linux-x86_64.rpm`, then run `rustcad`.
-- Portable tarball: extract `RustCAD-0.8.0-linux-x86_64.tar.gz` and run `./RustCAD` inside the directory (`cad-mcp` must be in the same directory).
+- Debian/Ubuntu: `sudo apt install ./RustCAD-0.9.0-linux-amd64.deb`, then run `rustcad`; requires glibc ≥ 2.34 (Debian 12+ / Ubuntu 22.04+).
+- Fedora/RHEL/Rocky: `sudo dnf install ./RustCAD-0.9.0-linux-x86_64.rpm`, then run `rustcad`.
+- Portable tarball: extract `RustCAD-0.9.0-linux-x86_64.tar.gz` and run `./RustCAD` inside the directory (`cad-mcp` must be in the same directory).
 - Linux printing requires CUPS with the `lp` command; installing `fonts-noto-cjk` is recommended for Chinese display.
 
 ## 2. Interface Overview
@@ -63,7 +63,8 @@ Common commands (case-insensitive; type and press Enter):
 | `PO` / `POINT` | Point |
 | `T` / `TEXT` / `MTEXT` | Text |
 | `SPL` / `SPLINE` | Spline |
-| `H` / `HATCH` | Hatch |
+| `H` / `HATCH` | Hatch (automatic island detection) |
+| `PDFATTACH` / `PDF` | Attach PDF underlay |
 | `TABLE` / `TB` | Table |
 | `M` / `MOVE` | Move |
 | `CO` / `COPY` | Copy |
@@ -91,6 +92,7 @@ Common commands (case-insensitive; type and press Enter):
 | `DIMCONTINUE` | Continue dimension |
 | `MLEADER` / `LEAD` | Leader |
 | `STYLE` / `TEXTSTYLE` | Text style |
+| `DIMSTYLE` / `DSTYLE` | Dimension style |
 | `TABLESTYLE` | Table style |
 | `MEASURE` / `DIST` | Measure |
 | `U` / `UNDO`, `REDO` | Undo / Redo |
@@ -122,9 +124,9 @@ During a command, type directly in the command line or dynamic input box:
 
 ### Layers & Object Properties
 - Left Layer Properties: create layer, delete current layer (layer 0 or layers still containing entities cannot be deleted), switch current layer, show/hide, lock/unlock, change color/linetype/lineweight.
-- With one object selected, the right Properties panel edits color, layer, linetype, lineweight, transparency, etc.; text, leader, table and hatch have their own editors.
+- With one object selected, the right Properties panel edits color, layer, linetype, lineweight, transparency, etc.; text, leader, table and hatch have their own editors. Hatch supports angle/spacing/double lines plus basic pattern presets such as ANSI31 diagonal, ANSI37 cross, horizontal, vertical, grid and dense fill.
 - Text content supports multi-line editing (type newlines in the Content field in the Properties panel; `Ctrl+Enter` or clicking elsewhere commits, `Esc` cancels).
-- Table: select a table and click "Edit Table…" to change rows/columns, row height/column width, text height, rotation and each cell; resizing preserves existing cell contents.
+- Table: select a table and click "Edit Table…" to change rows/columns, row height/column width, text height, rotation and each cell; use "+Row/-Row/+Column/-Column" to add or remove rows/columns quickly, and existing cell contents are preserved when resizing.
 
 ## 4. Files, Multi-Document & Autosave
 
@@ -141,7 +143,7 @@ During a command, type directly in the command line or dynamic input box:
 
 ### DXF Import / Export
 - File → Import DXF… or `DXFIN`: runs on a background thread with a progress window so the UI stays responsive; after import an "DXF Import Notes" dialog lists unsupported/simplified items.
-- Supported: LINE, CIRCLE, ARC, LWPOLYLINE, POLYLINE, POINT, TEXT, MTEXT, block definitions/INSERT (block attributes become text); HATCH, DIMENSION, nested INSERT, non-uniform INSERT scaling and external references are skipped with notices.
+- Supported: LINE, CIRCLE, ARC, LWPOLYLINE, POLYLINE, POINT, TEXT, MTEXT, block definitions/INSERT (including ATTDEF definitions and ATTRIB values, expanded using definition position/visibility and instance values); HATCH, DIMENSION, nested INSERT, non-uniform INSERT scaling and external references are skipped with notices.
 - File → Export DXF… or `DXFOUT`: exports an R12 ASCII DXF readable by other CAD tools.
 
 ### Image References
@@ -153,8 +155,9 @@ During a command, type directly in the command line or dynamic input box:
 - **System printing**:
   - Windows: File → Print…, the Home toolbar "Print", or "Print…" in the preview window opens the system print dialog; choose printer and copies, then print (vector GDI output with Chinese support).
   - Linux: currently prints a temporary PDF through the system `lp` (CUPS); make sure CUPS is installed and configured.
-- **Export PDF**: "Export PDF…" in the preview window or Output → Publish PDF; Chinese text is emitted as vector outlines (no `?`), and raster image references are embedded.
-- Printing fits model space to a single page; adjust paper, orientation and margins in "Page Setup…" or Settings → Print.
+- **Export PDF**: "Export PDF…" in the preview window exports a single model-space page; "Export all layouts as multi-page PDF…" emits one page per layout, mapping and clipping each viewport by its configured scale; Output → Publish PDF automatically emits all layouts when layouts exist. Chinese text is emitted as vector outlines (no `?`), and raster image references are embedded.
+- **Text styles**: configure font family, height, width factor and oblique angle in the style manager (`STYLE`); PDF/printing fully apply width factor and oblique angle, while the canvas applies font family with an italic approximation.
+- Direct model-space printing fits to a single page; adjust paper, orientation and margins in "Page Setup…" or Settings → Print.
 
 ## 6. Global Settings
 

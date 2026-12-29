@@ -6,30 +6,30 @@ English version: [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 
 ## 功能总览
 
-- **绘图与编辑**：直线、多段线、矩形、圆、圆弧、椭圆、点、文字、样条、块参照、图像参照、填充、表格；移动/复制/旋转/缩放/镜像/偏移/修剪/延伸/打断/拉伸/圆角/倒角/阵列/分解/特性匹配/删除/撤销重做
+- **绘图与编辑**：直线、多段线、矩形、圆、圆弧、椭圆、点、文字、样条、块参照、图像参照、PDF 底图、图案填充（内置图案库/孤岛检测）、表格；移动/复制/旋转/缩放/镜像/偏移/修剪/延伸/打断/拉伸/圆角/倒角/阵列/分解/特性匹配/删除/撤销重做
 - **选择与辅助**：点选/框选/全选、夹点编辑、对象捕捉、栅格捕捉、正交、极轴追踪、动态输入、命令历史
-- **图层与特性**：左侧图层面板（颜色/线型/线宽/透明度/显示/锁定）、右侧特性面板（几何/样式/多行文字/表格单元格编辑）、文字/标注/引线/表格样式管理、参数/约束求解
-- **标注与注释**：线性/对齐/角度/半径/直径/弧长/坐标/连续标注、引线、修订云、填充、表格
+- **图层与特性**：左侧图层面板（颜色/线型/线宽/透明度/显示/锁定）、右侧特性面板（几何/样式/多行文字/表格单元格编辑、块属性值与属性定义编辑）、文字/标注/引线/表格样式管理（`STYLE`/`DIMSTYLE`/`MLEADERSTYLE`/`TABLESTYLE`）、参数/约束求解
+- **标注与注释**：线性/对齐/角度/半径/直径/弧长/坐标/连续标注（端点/中点/圆心捕捉创建或直接点选圆/圆弧创建可建立关联，几何变化时自动更新，特性面板可取消关联）、引线、修订云、填充、表格
 - **文件与数据**：`.rcad` 原生格式、DXF 导入（块定义/INSERT/块属性/MTEXT 等）与 R12 导出、最近打开、多文档标签页、自动保存与恢复、退出/关闭标签页确认
-- **打印与输出**：打印预览、Windows 原生系统打印（选择打印机/份数）、Linux CUPS 打印、PDF 发布（中文文字转曲、图片嵌入）、PNG 导出
+- **打印与输出**：打印预览、Windows 原生系统打印（选择打印机/份数）、Linux CUPS 打印、PDF 发布（中文文字转曲、图片嵌入）、按布局输出多页 PDF、PNG 导出
 - **界面与交互**：多标签 Ribbon、可调宽度左右侧边栏、深色/浅色主题与多种画布背景、任意位置直接输入命令、右键菜单、F2 命令历史、空格/回车重复上一命令、完整快捷键
 - **AI 助手**：OpenAI 兼容 Chat Completions + 工具调用、流式输出、多模型配置与查询、敏感操作确认、停止/未读提示
 - **MCP 服务**：GUI 自动启停 `cad-mcp`、Streamable HTTP + Bearer Token、实时操作当前画布、30 个工具、端口/Token 设置、冲突提示与客户端配置复制
 - **系统资源监视**：右侧独立面板展示系统与当前进程 CPU、内存、磁盘、句柄数、运行时间
 - **平台**：Windows（安装包/便携包）、Linux（tar.gz/deb/rpm，兼容 Debian 12+/Ubuntu 22.04+ 及 Rocky/RHEL 9 基线；WSLg 可运行 GUI）
-- **当前限制**：DXF 导入暂不支持 HATCH、DIMENSION 等（会在提示中列出）；块属性编辑、关联标注、文字样式的字体族/宽度/倾斜渲染、HATCH 图案库/孤岛检测、布局/图纸空间与多页打印尚未完成；AppImage 为可选未默认产出。
+- **当前限制**：DXF 导入暂不支持 HATCH、DIMENSION 等（会在提示中列出）；交点捕捉与连续标注暂不建立关联；填充为内置常用线型图案库（暂不支持自定义 `.pat` 与 SOLID 实体填充）；PDF 底图暂不支持加密/密码保护文件；画布文字宽度因子仅参与排版/居中（PDF/打印完整应用），画布倾斜角以斜体近似；直接打印仍为模型空间单页自适应；AppImage 为可选未默认产出。
 
 ## 1. 安装与启动
 
 ### Windows
-- 运行安装包 `RustCAD-0.8.0-win64-setup.exe`，按向导完成安装；
-- 或解压 `RustCAD-0.8.0-win64-portable.zip` 后双击 `RustCAD.exe`；
+- 运行安装包 `RustCAD-0.9.0-win64-setup.exe`，按向导完成安装；
+- 或解压 `RustCAD-0.9.0-win64-portable.zip` 后双击 `RustCAD.exe`；
 - 首次启动使用系统字体；MCP 服务默认关闭，可在设置中开启。
 
 ### Linux
-- Debian/Ubuntu：`sudo apt install ./RustCAD-0.8.0-linux-amd64.deb`，安装后运行 `rustcad`；要求 glibc ≥ 2.34（Debian 12+ / Ubuntu 22.04+）。
-- Fedora/RHEL/Rocky：`sudo dnf install ./RustCAD-0.8.0-linux-x86_64.rpm`，安装后运行 `rustcad`。
-- 通用便携包：解压 `RustCAD-0.8.0-linux-x86_64.tar.gz`，进入目录运行 `./RustCAD`（`cad-mcp` 需与它在同一目录）。
+- Debian/Ubuntu：`sudo apt install ./RustCAD-0.9.0-linux-amd64.deb`，安装后运行 `rustcad`；要求 glibc ≥ 2.34（Debian 12+ / Ubuntu 22.04+）。
+- Fedora/RHEL/Rocky：`sudo dnf install ./RustCAD-0.9.0-linux-x86_64.rpm`，安装后运行 `rustcad`。
+- 通用便携包：解压 `RustCAD-0.9.0-linux-x86_64.tar.gz`，进入目录运行 `./RustCAD`（`cad-mcp` 需与它在同一目录）。
 - Linux 打印需要系统安装 CUPS，并提供 `lp` 命令；推荐安装 `fonts-noto-cjk` 保证中文显示。
 
 ## 2. 界面说明
@@ -63,7 +63,8 @@ English version: [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 | `PO` / `POINT` | 点 |
 | `T` / `TEXT` / `MTEXT` | 文字 |
 | `SPL` / `SPLINE` | 样条曲线 |
-| `H` / `HATCH` | 填充 |
+| `H` / `HATCH` | 填充（自动检测孤岛） |
+| `PDFATTACH` / `PDF` | 附着 PDF 底图 |
 | `TABLE` / `TB` | 表格 |
 | `M` / `MOVE` | 移动 |
 | `CO` / `COPY` | 复制 |
@@ -91,6 +92,7 @@ English version: [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 | `DIMCONTINUE` | 连续标注 |
 | `MLEADER` / `LEAD` | 引线 |
 | `STYLE` / `TEXTSTYLE` | 文字样式 |
+| `DIMSTYLE` / `DSTYLE` | 标注样式 |
 | `TABLESTYLE` | 表格样式 |
 | `MEASURE` / `DIST` | 测量 |
 | `U` / `UNDO`，`REDO` | 撤销 / 重做 |
@@ -122,9 +124,9 @@ English version: [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 
 ### 图层与对象特性
 - 左侧图层特性：新建图层、删除当前图层（默认图层或仍有实体的图层不可删除）、切换当前图层、显示/隐藏、锁定/解锁、修改颜色/线型/线宽。
-- 选中单个对象时，右侧特性面板可修改颜色、图层、线型、线宽、透明度等；文字、引线、表格、填充等有各自编辑项。
+- 选中单个对象时，右侧特性面板可修改颜色、图层、线型、线宽、透明度等；文字、引线、表格、填充、底图等有各自编辑项。填充支持传统平行线/交叉线与内置图案库（ANSI31/32/33/37/38、CROSS、NET、HONEYCOMB、TRIPLE、DIAGONAL、HORIZONTAL、VERTICAL），创建时自动检测边界内部闭合孤岛并支持普通/外部/忽略三种孤岛模式；光栅图像或 PDF 底图可调宽度、高度、不透明度，PDF 底图可切换页码并提示文件缺失。
 - 文字内容支持多行编辑（在右侧特性面板的内容框中输入换行；`Ctrl+Enter` 或点击别处提交，`Esc` 取消）。
-- 表格：选中表格后点「编辑表格…」，可修改行数/列数、行高/列宽、字高、旋转角及每个单元格内容；调整行列数会保留原有单元格。
+- 表格：选中表格后点「编辑表格…」，可修改行数/列数、行高/列宽、字高、旋转角及每个单元格内容；支持「＋行/－行/＋列/－列」快速增删行列，调整行列数会保留原有单元格。
 
 ## 4. 文件、多文档与自动保存
 
@@ -141,7 +143,7 @@ English version: [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 
 ### DXF 导入/导出
 - 文件 → 导入 DXF… 或命令 `DXFIN`：在后台线程导入，过程中显示进度窗口，界面保持响应；导入完成若有不支持/简化的内容，会弹出「DXF 导入提示」列出告警。
-- 支持：LINE、CIRCLE、ARC、LWPOLYLINE、POLYLINE、POINT、TEXT、MTEXT，以及块定义/INSERT（块属性转为文字）；HATCH、DIMENSION、嵌套 INSERT、非等比缩放 INSERT、外部参照等会跳过并提示。
+- 支持：LINE、CIRCLE、ARC、LWPOLYLINE、POLYLINE、POINT、TEXT、MTEXT，以及块定义/INSERT（含 ATTDEF 属性定义与 ATTRIB 属性值，按定义位置/可见性与实例值展开）；HATCH、DIMENSION、嵌套 INSERT、非等比缩放 INSERT、外部参照等会跳过并提示。
 - 文件 → 导出 DXF… 或 `DXFOUT`：导出 R12 ASCII DXF，便于其他 CAD 打开。
 
 ### 图像参照
@@ -153,8 +155,9 @@ English version: [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 - **系统打印**：
   - Windows：文件 → 打印…、常用工具栏「打印」或预览窗口「打印…」，弹出系统打印对话框，选择打印机与份数后直接打印（GDI 矢量输出，支持中文）。
   - Linux：当前通过系统 `lp`（CUPS）打印临时 PDF，请确保已安装并配置 CUPS。
-- **输出 PDF**：预览窗口「输出 PDF…」或 输出 → 发布 PDF；中文文字会以矢量轮廓输出（避免 `?`），光栅图像参照会嵌入 PDF。
-- 打印为模型空间单页自适应；纸张、方向、边距在「页面设置…」或 设置 → 打印 中调整。
+- **输出 PDF**：预览窗口「输出 PDF…」输出模型空间单页 PDF；「按布局输出多页 PDF…」按文档中每个布局生成一页，视口按设定比例映射并裁剪到视口范围；输出 → 发布 PDF 在文档存在布局时自动输出全部布局。中文文字以矢量轮廓输出（避免 `?`），光栅图像参照与 PDF 底图会嵌入 PDF，打印预览同步显示底图。
+- **文字样式**：在样式管理器（`STYLE`）中设置字体族、字高、宽度因子与倾斜角；PDF/打印完整应用宽度因子与倾斜角，画布应用字体族与斜体近似。
+- 模型空间直接打印为单页自适应；纸张、方向、边距在「页面设置…」或 设置 → 打印 中调整。
 
 ## 6. 全局设置
 
