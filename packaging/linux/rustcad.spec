@@ -6,7 +6,7 @@ Name:           rustcad
 Version:        %{rustcad_version}
 Release:        1
 Summary:        RustCAD lightweight 2D CAD desktop application
-License:        Proprietary
+License:        Apache-2.0
 BuildArch:      x86_64
 
 Requires:       hicolor-icon-theme
