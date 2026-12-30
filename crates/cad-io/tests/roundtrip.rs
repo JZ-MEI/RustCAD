@@ -639,9 +639,10 @@ fn save_and_load_io_errors_are_reported_without_panicking() {
         Err(IoError::Io(_)) => {}
         other => panic!("unexpected: {other:?}"),
     }
-    // 目标是目录：打开工程失败返回 Io 错误
+    // 目标是目录：打开工程失败且不 panic
+    // Windows 在 File::open 阶段返回 Io 错误；Linux 打开目录成功后在 zip 解析阶段返回 Zip(Io(IsADirectory))
     match load_from_file(&dir) {
-        Err(IoError::Io(_)) => {}
+        Err(IoError::Io(_)) | Err(IoError::Zip(ZipError::Io(_))) => {}
         other => panic!("unexpected: {other:?}"),
     }
     // 不存在的文件：返回 Io 错误而不是 panic
