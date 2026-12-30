@@ -530,7 +530,7 @@ fn large_drawing_v090_features_benchmark() {
         "加载 .rcad 超过 10s: {load_rcad:?}"
     );
 
-    eprintln!("=== RustCAD 0.9 12万实体 + new features benchmark ===");
+    eprintln!("=== RustCAD 1.0 12万实体 + new features benchmark ===");
     eprintln!(
         "entities={} rcad={:.2}MB hatch_segments={}",
         doc.entity_count(),

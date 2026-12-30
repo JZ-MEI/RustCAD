@@ -5,6 +5,37 @@ RustCAD is a lightweight 2D CAD desktop application written in Rust for Windows 
 User guide: [USER_GUIDE-EN.md](USER_GUIDE-EN.md) (English) · [USER_GUIDE.md](USER_GUIDE.md) (Chinese).  
 中文 README: [README.md](README.md).
 
+## 1.0.0 Release Notes
+
+RustCAD 1.0.0 is the first stable release: the core workflow, native project format and MCP tool interface are now frozen.
+
+### Versioning & compatibility guarantees
+- Native `.rcad` project format is frozen at **v11**: v1–v11 historical files migrate automatically step by step, saving always writes v11, and files newer than v11 prompt the user to upgrade RustCAD.
+- MCP tool interface is frozen at **v1.0** (30 tools): tool names, arguments and success result fields remain backward compatible within 1.x; the contract snapshot is enforced by automated tests.
+- 1.x releases only add backward-compatible changes; breaking changes require a major version bump and updated migration/contract documentation.
+
+### Highlights since 0.8.0
+- Layout/viewport editing and multi-page PDF export per layout; Publish PDF automatically emits all layouts when layouts exist.
+- Full text style rendering: font family on canvas/PDF/printing, width factor and oblique angle fully applied in PDF/printing.
+- Block attributes (ATTDEF / ATTRIB): editable definitions and instance values, block expansion rendering, and DXF block attribute import.
+- Associative dimensions and named dimension styles (`DIMSTYLE`); dimensions update automatically when measured geometry changes.
+- PDF underlays: page selection, position/size/rotation/opacity, background rendering with missing/failure notices, embedding in PDF/printing.
+- HATCH pattern library (ANSI31/32/33/37/38, CROSS, NET, HONEYCOMB, TRIPLE, DIAGONAL, HORIZONTAL, VERTICAL) and island detection (Normal/Outer/Ignore).
+- Stability & performance: print preview, PDF export, batch publish and autosave run on background threads; rotating file logs, panic hook and crash reports; size limits for `.rcad`/DXF/PDF/images; undo history total-edit budget; asynchronous PDF underlay rendering.
+- DXF compatibility matrix with regression fixtures; 120k-entity and long-running stability Release benchmarks.
+
+### Upgrade notes
+- Older `.rcad` files migrate automatically to v11 on open; back up important drawings before upgrading.
+- Default settings and the MCP token are preserved; settings file paths are unchanged.
+- Windows installers are not code-signed yet and may trigger a SmartScreen warning; Linux packages are not repository-signed.
+
+### 1.0.0 Known Limitations
+- DXF import does not yet support HATCH, DIMENSION, ELLIPSE, SPLINE, LEADER, IMAGE, etc. (listed in import warnings); nested INSERT, non-uniform INSERT scaling and xrefs are skipped with warnings; export is an R12 subset without block references/attributes, lineweights or transparency; see the "DXF Compatibility Matrix" below.
+- Canvas text supports font family and oblique (approximated as italic); width factor only affects layout/centering, while exact horizontal scaling and arbitrary oblique angles are fully applied in PDF/printing.
+- Associative dimensions are created via endpoint/midpoint/center snaps; intersection snaps and continue dimensions are not associated yet; hatch patterns are a built-in library without custom `.pat` files or SOLID fills; PDF underlays do not support encrypted/password-protected PDFs yet; table cell merge/formulas are not supported.
+- Direct printing still fits model space to a single page; use "Export all layouts as multi-page PDF" or Publish PDF for multiple pages; manual save and MCP save remain synchronous for reliable results, and the Windows print dialog/GDI printing runs on the main thread.
+- AppImage packaging is optional and not produced by default; real Linux printers and older Debian 11/Ubuntu 20.04 compatibility still need validation in corresponding environments.
+
 ## Implemented Features
 
 ### Drawing & Editing
@@ -63,7 +94,7 @@ User guide: [USER_GUIDE-EN.md](USER_GUIDE-EN.md) (English) · [USER_GUIDE.md](US
 - Linux: portable tar.gz and RPM built on a Rocky 9 baseline, plus a deb compatible with Debian 12+/Ubuntu 22.04+; Linux Dockerfile and GitHub Actions workflow provided
 - Linux adaptations for system monitoring, MCP child-process lifecycle and printing via CUPS
 
-### Current Limitations
+### Additional 1.0.0 Known Limitations
 - DXF import does not yet support HATCH, DIMENSION, ELLIPSE, SPLINE, LEADER, IMAGE, etc. (listed in import warnings); nested INSERT, non-uniform INSERT scaling and xrefs are skipped with warnings; export is an R12 subset without block references/attributes, lineweights or transparency; see the "DXF Compatibility Matrix"
 - Canvas text supports font family and oblique (approximated as italic); width factor only affects layout/centering, while exact horizontal scaling and arbitrary oblique angles are applied in PDF/printing
 - Associative dimensions are created via endpoint/midpoint/center snaps; intersection snaps and continue dimensions are not associated yet; hatch patterns are a built-in library of common line patterns without custom `.pat` files or SOLID fills; PDF underlays use a pure-Rust renderer and do not support encrypted/password-protected PDFs yet; table cell merge/formulas are not supported
@@ -224,6 +255,7 @@ The benchmarks include the 100k-entity pipeline, a 120k-entity feature scenario 
 - 120k-entity scene build < 2s, PDF underlay background render < 10s, HATCH island expansion < 5s, `.rcad` save/load < 10s
 - Long-running stress test (20 cycles of edit/undo-redo/scene/save-load): undo depth <= 200, process RSS growth < 256 MiB
 - Latest Windows Release reference: 120,201-entity scene build ~21ms, save ~113ms, load ~83ms; long-running test RSS peak ~27 MiB
+- Latest Linux (Rocky 9 WSL) Release reference: 120,201-entity scene build ~19ms, save ~99ms, load ~83ms; long-running test RSS stable across 20 cycles
 
 ## Logging & Diagnostics
 

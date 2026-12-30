@@ -4,6 +4,8 @@
 
 English version: [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 
+> 适用版本：RustCAD 1.0.0。
+
 ## 功能总览
 
 - **绘图与编辑**：直线、多段线、矩形、圆、圆弧、椭圆、点、文字、样条、块参照、图像参照、PDF 底图、图案填充（内置图案库/孤岛检测）、表格；移动/复制/旋转/缩放/镜像/偏移/修剪/延伸/打断/拉伸/圆角/倒角/阵列/分解/特性匹配/删除/撤销重做
@@ -17,20 +19,22 @@ English version: [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 - **MCP 服务**：GUI 自动启停 `cad-mcp`、Streamable HTTP + Bearer Token、实时操作当前画布、30 个工具、端口/Token 设置、冲突提示与客户端配置复制
 - **系统资源监视**：右侧独立面板展示系统与当前进程 CPU、内存、磁盘、句柄数、运行时间
 - **平台**：Windows（安装包/便携包）、Linux（tar.gz/deb/rpm，兼容 Debian 12+/Ubuntu 22.04+ 及 Rocky/RHEL 9 基线；WSLg 可运行 GUI）
-- **当前限制**：DXF 导入暂不支持 HATCH、DIMENSION 等（会在提示中列出）；交点捕捉与连续标注暂不建立关联；填充为内置常用线型图案库（暂不支持自定义 `.pat` 与 SOLID 实体填充）；PDF 底图暂不支持加密/密码保护文件；画布文字宽度因子仅参与排版/居中（PDF/打印完整应用），画布倾斜角以斜体近似；直接打印仍为模型空间单页自适应；AppImage 为可选未默认产出。
+- **当前限制**：DXF 导入暂不支持 HATCH、DIMENSION、ELLIPSE、SPLINE、LEADER、IMAGE 等（会在提示中列出，详见项目 README「DXF 兼容性矩阵」）；交点捕捉与连续标注暂不建立关联；填充为内置常用线型图案库（暂不支持自定义 `.pat` 与 SOLID 实体填充）；PDF 底图暂不支持加密/密码保护文件；画布文字宽度因子仅参与排版/居中（PDF/打印完整应用），画布倾斜角以斜体近似；直接打印仍为模型空间单页自适应；手动保存与 MCP 保存为同步执行；Windows 安装包未做代码签名，可能出现 SmartScreen 提示；AppImage 为可选未默认产出。
 
 ## 1. 安装与启动
 
 ### Windows
-- 运行安装包 `RustCAD-0.9.0-win64-setup.exe`，按向导完成安装；
-- 或解压 `RustCAD-0.9.0-win64-portable.zip` 后双击 `RustCAD.exe`；
+- 运行安装包 `RustCAD-1.0.0-win64-setup.exe`，按向导完成安装；
+- 或解压 `RustCAD-1.0.0-win64-portable.zip` 后双击 `RustCAD.exe`；
 - 首次启动使用系统字体；MCP 服务默认关闭，可在设置中开启。
 
 ### Linux
-- Debian/Ubuntu：`sudo apt install ./RustCAD-0.9.0-linux-amd64.deb`，安装后运行 `rustcad`；要求 glibc ≥ 2.34（Debian 12+ / Ubuntu 22.04+）。
-- Fedora/RHEL/Rocky：`sudo dnf install ./RustCAD-0.9.0-linux-x86_64.rpm`，安装后运行 `rustcad`。
-- 通用便携包：解压 `RustCAD-0.9.0-linux-x86_64.tar.gz`，进入目录运行 `./RustCAD`（`cad-mcp` 需与它在同一目录）。
+- Debian/Ubuntu：`sudo apt install ./RustCAD-1.0.0-linux-amd64.deb`，安装后运行 `rustcad`；要求 glibc ≥ 2.34（Debian 12+ / Ubuntu 22.04+）。
+- Fedora/RHEL/Rocky：`sudo dnf install ./RustCAD-1.0.0-linux-x86_64.rpm`，安装后运行 `rustcad`。
+- 通用便携包：解压 `RustCAD-1.0.0-linux-x86_64.tar.gz`，进入目录运行 `./RustCAD`（`cad-mcp` 需与它在同一目录）。
 - Linux 打印需要系统安装 CUPS，并提供 `lp` 命令；推荐安装 `fonts-noto-cjk` 保证中文显示。
+
+- 从旧版本升级：旧 `.rcad` 文件打开时会自动迁移到 v11，建议先备份重要图纸；默认设置和 MCP Token 会保留。
 
 ## 2. 界面说明
 

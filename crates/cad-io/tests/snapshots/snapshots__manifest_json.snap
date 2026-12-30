@@ -6,7 +6,7 @@ expression: manifest
   "format_version": 11,
   "app": {
     "name": "RustCAD",
-    "version": "0.9.0"
+    "version": "1.0.0"
   },
   "document": {
     "default_layer": "<uuid>",

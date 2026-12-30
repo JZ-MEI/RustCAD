@@ -4,6 +4,8 @@ This guide is for users who use RustCAD for drafting, plotting, and AI/MCP workf
 
 中文版：[USER_GUIDE.md](USER_GUIDE.md).
 
+> Applies to RustCAD 1.0.0.
+
 ## Feature Overview
 
 - **Drawing & editing**: line, polyline, rectangle, circle, arc, ellipse, point, text, spline, block reference, image reference, hatch, table; move/copy/rotate/scale/mirror/offset/trim/extend/break/stretch/fillet/chamfer/array/explode/match properties/delete/undo-redo
@@ -17,20 +19,22 @@ This guide is for users who use RustCAD for drafting, plotting, and AI/MCP workf
 - **MCP service**: GUI automatically starts/stops `cad-mcp`, Streamable HTTP + Bearer Token, real-time operations on the current canvas, 30 tools, port/token settings, conflict prompt and client config copy
 - **System resource monitor**: dedicated right-side panel showing system and current-process CPU, memory, disk, handles, and uptime
 - **Platforms**: Windows (installer/portable); Linux (tar.gz/deb/rpm, compatible with Debian 12+/Ubuntu 22.04+ and Rocky/RHEL 9 baselines; GUI runs on WSLg)
-- **Current limitations**: DXF import does not yet support HATCH, DIMENSION, etc. (listed in warnings); intersection snaps and continue dimensions are not associated yet; hatch uses a built-in library of common line patterns (custom `.pat` files and SOLID fills are not supported yet); encrypted/password-protected PDFs are not supported for underlays; on-canvas width factor only affects layout/centering (fully applied in PDF/printing) and oblique is approximated as italic; direct printing still fits model space to one page; AppImage is optional and not produced by default.
+- **Current limitations**: DXF import does not yet support HATCH, DIMENSION, ELLIPSE, SPLINE, LEADER, IMAGE, etc. (listed in warnings; see the "DXF Compatibility Matrix" in the README); intersection snaps and continue dimensions are not associated yet; hatch uses a built-in library of common line patterns (custom `.pat` files and SOLID fills are not supported yet); encrypted/password-protected PDFs are not supported for underlays; on-canvas width factor only affects layout/centering (fully applied in PDF/printing) and oblique is approximated as italic; direct printing still fits model space to one page; manual save and MCP save run synchronously; Windows installers are not code-signed yet and may trigger SmartScreen; AppImage is optional and not produced by default.
 
 ## 1. Installation & Startup
 
 ### Windows
-- Run `RustCAD-0.9.0-win64-setup.exe` and follow the wizard;
-- Or extract `RustCAD-0.9.0-win64-portable.zip` and double-click `RustCAD.exe`;
+- Run `RustCAD-1.0.0-win64-setup.exe` and follow the wizard;
+- Or extract `RustCAD-1.0.0-win64-portable.zip` and double-click `RustCAD.exe`;
 - System fonts are used on first launch; the MCP service is disabled by default and can be enabled in Settings.
 
 ### Linux
-- Debian/Ubuntu: `sudo apt install ./RustCAD-0.9.0-linux-amd64.deb`, then run `rustcad`; requires glibc ≥ 2.34 (Debian 12+ / Ubuntu 22.04+).
-- Fedora/RHEL/Rocky: `sudo dnf install ./RustCAD-0.9.0-linux-x86_64.rpm`, then run `rustcad`.
-- Portable tarball: extract `RustCAD-0.9.0-linux-x86_64.tar.gz` and run `./RustCAD` inside the directory (`cad-mcp` must be in the same directory).
+- Debian/Ubuntu: `sudo apt install ./RustCAD-1.0.0-linux-amd64.deb`, then run `rustcad`; requires glibc ≥ 2.34 (Debian 12+ / Ubuntu 22.04+).
+- Fedora/RHEL/Rocky: `sudo dnf install ./RustCAD-1.0.0-linux-x86_64.rpm`, then run `rustcad`.
+- Portable tarball: extract `RustCAD-1.0.0-linux-x86_64.tar.gz` and run `./RustCAD` inside the directory (`cad-mcp` must be in the same directory).
 - Linux printing requires CUPS with the `lp` command; installing `fonts-noto-cjk` is recommended for Chinese display.
+
+- Upgrading from older versions: old `.rcad` files migrate automatically to v11 on open; back up important drawings first. Default settings and the MCP token are preserved.
 
 ## 2. Interface Overview
 
