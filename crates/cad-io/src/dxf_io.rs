@@ -8,6 +8,19 @@
 //! - DXF 句柄（组码 5）与内部 `EntityId` / `LayerId` 的双向映射见 [`DxfHandleMap`]
 
 use crate::error::IoError;
+
+/// 单次导入 DXF 文件的最大字节数，防止超大文件占用过多内存。
+pub const DXF_IMPORT_MAX_BYTES: usize = 256 * 1024 * 1024;
+
+fn ensure_dxf_size(len: usize) -> Result<(), IoError> {
+    if len > DXF_IMPORT_MAX_BYTES {
+        return Err(IoError::LimitExceeded {
+            entry: "DXF".to_string(),
+            limit: DXF_IMPORT_MAX_BYTES as u64,
+        });
+    }
+    Ok(())
+}
 use cad_core::{
     Arc, AttributeDefinition, BlockAttributeValue, BlockComponent, BlockRef, Circle, Color,
     DEFAULT_LINE_WEIGHT, Document, DocumentError, EntityId, EntityStyle, Geometry, LayerId,
@@ -615,12 +628,40 @@ fn build_block_definitions(
     Ok(map)
 }
 
+/// 扫描 `dxf` crate 解析层不识别、会被静默丢弃的实体类型，用于生成导入告警。
+/// （例如 HATCH / MLEADER / ACAD_TABLE 不在其 EntityType 枚举中。）
+fn scan_dropped_entity_types(normalized: &str) -> Vec<(&'static str, usize)> {
+    let mut counts: HashMap<&'static str, usize> = HashMap::new();
+    let mut lines = normalized.lines();
+    while let Some(code_line) = lines.next() {
+        let Some(value_line) = lines.next() else {
+            break;
+        };
+        if code_line.trim() != "0" {
+            continue;
+        }
+        let label = match value_line.trim() {
+            "HATCH" => "HATCH（已忽略，可重新填充）",
+            "MLEADER" => "MLEADER（已忽略，可改用引线）",
+            "ACAD_TABLE" => "ACAD_TABLE（已忽略，可改用表格）",
+            _ => continue,
+        };
+        *counts.entry(label).or_insert(0) += 1;
+    }
+    let mut out: Vec<(&'static str, usize)> = counts.into_iter().collect();
+    out.sort_unstable_by_key(|(label, _)| *label);
+    out
+}
+
 /// 从 ASCII DXF 文本字符串导入为文档。
 pub fn import_dxf_str(text: &str) -> Result<DxfImport, IoError> {
     let normalized = normalize_dxf_text(text);
     let mut cursor = Cursor::new(normalized.as_bytes());
     let drawing = dxf::Drawing::load(&mut cursor).map_err(|e| IoError::Dxf(e.to_string()))?;
     let mut warnings = Vec::new();
+    for (label, count) in scan_dropped_entity_types(&normalized) {
+        warnings.push(format!("跳过不支持的{label} × {count}"));
+    }
     let (layer_specs, layer_warnings) = extract_dxf_layers(&drawing);
     warnings.extend(layer_warnings);
 
@@ -781,6 +822,7 @@ fn apply_layer_spec(
 
 /// 从 DXF 字节（ASCII / 常用编码）导入。
 pub fn import_dxf_bytes(bytes: &[u8]) -> Result<DxfImport, IoError> {
+    ensure_dxf_size(bytes.len())?;
     let text = std::str::from_utf8(bytes)
         .map(|s| s.to_string())
         .unwrap_or_else(|_| String::from_utf8_lossy(bytes).into_owned());
@@ -789,6 +831,9 @@ pub fn import_dxf_bytes(bytes: &[u8]) -> Result<DxfImport, IoError> {
 
 /// 从文件路径导入 DXF。
 pub fn import_dxf_file(path: impl AsRef<std::path::Path>) -> Result<DxfImport, IoError> {
+    let path = path.as_ref();
+    let metadata = std::fs::metadata(path)?;
+    ensure_dxf_size(usize::try_from(metadata.len()).unwrap_or(usize::MAX))?;
     let bytes = std::fs::read(path)?;
     import_dxf_bytes(&bytes)
 }
@@ -1171,4 +1216,16 @@ pub fn export_dxf_file(
     let export = export_dxf_string(doc);
     std::fs::write(path, export.text.as_bytes())?;
     Ok(export.handles)
+}
+
+#[cfg(test)]
+mod size_limit_tests {
+    use super::*;
+
+    #[test]
+    fn dxf_size_limit_is_reported() {
+        assert!(ensure_dxf_size(DXF_IMPORT_MAX_BYTES).is_ok());
+        let err = ensure_dxf_size(DXF_IMPORT_MAX_BYTES + 1).unwrap_err();
+        assert!(matches!(err, IoError::LimitExceeded { ref entry, .. } if entry == "DXF"));
+    }
 }
