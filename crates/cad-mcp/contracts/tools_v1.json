@@ -1,0 +1,1256 @@
+{
+  "auth_header": "Authorization: Bearer <token>",
+  "endpoint": "/mcp",
+  "tools": [
+    {
+      "description": "删除当前文档中的全部实体（不影响图层，可撤销）。",
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "clear_document"
+    },
+    {
+      "description": "复制实体（按 UUID 列表，位移 dx,dy），返回新实体 UUID。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "dx": {
+            "description": "X 方向位移",
+            "format": "double",
+            "type": "number"
+          },
+          "dy": {
+            "description": "Y 方向位移",
+            "format": "double",
+            "type": "number"
+          },
+          "uuids": {
+            "description": "实体 UUID 列表（1-500 个）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "uuids",
+          "dx",
+          "dy"
+        ],
+        "type": "object"
+      },
+      "name": "copy_entities"
+    },
+    {
+      "description": "创建圆弧（圆心、半径、起始角与终止角，单位度，逆时针）。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "color": {
+            "default": null,
+            "description": "颜色：#RRGGBB、颜色名（white/red/green/blue/yellow/cyan/magenta/orange/gray）或 [r,g,b]；省略则随层",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cx": {
+            "description": "圆心 X",
+            "format": "double",
+            "type": "number"
+          },
+          "cy": {
+            "description": "圆心 Y",
+            "format": "double",
+            "type": "number"
+          },
+          "end_angle_deg": {
+            "description": "终止角（度，逆时针；从起始角扫到终止角）",
+            "format": "double",
+            "type": "number"
+          },
+          "layer": {
+            "default": null,
+            "description": "目标图层名称（默认图层 0）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "linetype": {
+            "default": null,
+            "description": "线型：continuous / dashed / dashdot / dotted；省略则随层",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lineweight": {
+            "default": null,
+            "description": "线宽（非负数字）；省略则随层",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "radius": {
+            "description": "半径（> 0）",
+            "format": "double",
+            "type": "number"
+          },
+          "start_angle_deg": {
+            "description": "起始角（度，逆时针）",
+            "format": "double",
+            "type": "number"
+          },
+          "transparency": {
+            "default": null,
+            "description": "透明度 0-1（0 不透明，1 完全透明）；省略则随层",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cx",
+          "cy",
+          "radius",
+          "start_angle_deg",
+          "end_angle_deg"
+        ],
+        "type": "object"
+      },
+      "name": "create_arc"
+    },
+    {
+      "description": "创建圆（圆心 cx,cy 与半径 radius）。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "color": {
+            "default": null,
+            "description": "颜色：#RRGGBB、颜色名（white/red/green/blue/yellow/cyan/magenta/orange/gray）或 [r,g,b]；省略则随层",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cx": {
+            "description": "圆心 X",
+            "format": "double",
+            "type": "number"
+          },
+          "cy": {
+            "description": "圆心 Y",
+            "format": "double",
+            "type": "number"
+          },
+          "layer": {
+            "default": null,
+            "description": "目标图层名称（默认图层 0）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "linetype": {
+            "default": null,
+            "description": "线型：continuous / dashed / dashdot / dotted；省略则随层",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lineweight": {
+            "default": null,
+            "description": "线宽（非负数字）；省略则随层",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "radius": {
+            "description": "半径（> 0）",
+            "format": "double",
+            "type": "number"
+          },
+          "transparency": {
+            "default": null,
+            "description": "透明度 0-1（0 不透明，1 完全透明）；省略则随层",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cx",
+          "cy",
+          "radius"
+        ],
+        "type": "object"
+      },
+      "name": "create_circle"
+    },
+    {
+      "description": "创建椭圆（中心、长短半轴与可选旋转角，单位度）。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "color": {
+            "default": null,
+            "description": "颜色：#RRGGBB、颜色名（white/red/green/blue/yellow/cyan/magenta/orange/gray）或 [r,g,b]；省略则随层",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cx": {
+            "description": "中心 X",
+            "format": "double",
+            "type": "number"
+          },
+          "cy": {
+            "description": "中心 Y",
+            "format": "double",
+            "type": "number"
+          },
+          "layer": {
+            "default": null,
+            "description": "目标图层名称（默认图层 0）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "linetype": {
+            "default": null,
+            "description": "线型：continuous / dashed / dashdot / dotted；省略则随层",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lineweight": {
+            "default": null,
+            "description": "线宽（非负数字）；省略则随层",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "rotation_deg": {
+            "default": null,
+            "description": "旋转角（度），默认 0",
+            "format": "double",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "rx": {
+            "description": "长半轴（> 0）",
+            "format": "double",
+            "type": "number"
+          },
+          "ry": {
+            "description": "短半轴（> 0）",
+            "format": "double",
+            "type": "number"
+          },
+          "transparency": {
+            "default": null,
+            "description": "透明度 0-1（0 不透明，1 完全透明）；省略则随层",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "cx",
+          "cy",
+          "rx",
+          "ry"
+        ],
+        "type": "object"
+      },
+      "name": "create_ellipse"
+    },
+    {
+      "description": "批量创建多个图元（一次最多 200 个，推荐绘制多条线/多个矩形或圆时使用）。items 中每项是对象，type 可选 line / polyline / rectangle / circle / arc / ellipse / point / text / spline，其余字段与对应 create_* 工具一致；每项也可单独指定 layer/color/linetype/lineweight/transparency。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "items": {
+            "description": "要创建的图元列表；每项是对象，type 可选 line / polyline / rectangle / circle / arc / ellipse / point / text / spline，其余字段与对应 create_* 工具一致，也可单独指定 layer/color/linetype/lineweight/transparency",
+            "items": true,
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
+      "name": "create_entities_batch"
+    },
+    {
+      "description": "创建新图层，可指定颜色、线型、线宽、透明度、可见性与锁定状态。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "color": {
+            "default": null,
+            "description": "颜色：#RRGGBB、颜色名或 [r,g,b]",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "linetype": {
+            "default": null,
+            "description": "线型：continuous / dashed / dashdot / dotted",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lineweight": {
+            "default": null,
+            "description": "线宽（非负数字）",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "locked": {
+            "default": null,
+            "description": "是否锁定",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "新图层名称（唯一，不区分 ASCII 大小写）",
+            "type": "string"
+          },
+          "transparency": {
+            "default": null,
+            "description": "透明度 0-1",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "visible": {
+            "default": null,
+            "description": "是否可见",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "create_layer"
+    },
+    {
+      "description": "创建线段（起点 x1,y1 到终点 x2,y2），可选图层与样式覆盖。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "color": {
+            "default": null,
+            "description": "颜色：#RRGGBB、颜色名（white/red/green/blue/yellow/cyan/magenta/orange/gray）或 [r,g,b]；省略则随层",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "layer": {
+            "default": null,
+            "description": "目标图层名称（默认图层 0）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "linetype": {
+            "default": null,
+            "description": "线型：continuous / dashed / dashdot / dotted；省略则随层",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lineweight": {
+            "default": null,
+            "description": "线宽（非负数字）；省略则随层",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "transparency": {
+            "default": null,
+            "description": "透明度 0-1（0 不透明，1 完全透明）；省略则随层",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "x1": {
+            "description": "起点 X",
+            "format": "double",
+            "type": "number"
+          },
+          "x2": {
+            "description": "终点 X",
+            "format": "double",
+            "type": "number"
+          },
+          "y1": {
+            "description": "起点 Y",
+            "format": "double",
+            "type": "number"
+          },
+          "y2": {
+            "description": "终点 Y",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x1",
+          "y1",
+          "x2",
+          "y2"
+        ],
+        "type": "object"
+      },
+      "name": "create_line"
+    },
+    {
+      "description": "创建点实体。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "color": {
+            "default": null,
+            "description": "颜色：#RRGGBB、颜色名（white/red/green/blue/yellow/cyan/magenta/orange/gray）或 [r,g,b]；省略则随层",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "layer": {
+            "default": null,
+            "description": "目标图层名称（默认图层 0）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "linetype": {
+            "default": null,
+            "description": "线型：continuous / dashed / dashdot / dotted；省略则随层",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lineweight": {
+            "default": null,
+            "description": "线宽（非负数字）；省略则随层",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "transparency": {
+            "default": null,
+            "description": "透明度 0-1（0 不透明，1 完全透明）；省略则随层",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "x": {
+            "description": "X",
+            "format": "double",
+            "type": "number"
+          },
+          "y": {
+            "description": "Y",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y"
+        ],
+        "type": "object"
+      },
+      "name": "create_point"
+    },
+    {
+      "description": "创建多段线（points 为顶点列表，closed 控制是否闭合）。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "closed": {
+            "default": null,
+            "description": "是否闭合，默认 false",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "color": {
+            "default": null,
+            "description": "颜色：#RRGGBB、颜色名（white/red/green/blue/yellow/cyan/magenta/orange/gray）或 [r,g,b]；省略则随层",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "layer": {
+            "default": null,
+            "description": "目标图层名称（默认图层 0）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "linetype": {
+            "default": null,
+            "description": "线型：continuous / dashed / dashdot / dotted；省略则随层",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lineweight": {
+            "default": null,
+            "description": "线宽（非负数字）；省略则随层",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "points": {
+            "description": "顶点坐标列表 [[x,y], ...]，至少 2 个点",
+            "items": {
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "transparency": {
+            "default": null,
+            "description": "透明度 0-1（0 不透明，1 完全透明）；省略则随层",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "points"
+        ],
+        "type": "object"
+      },
+      "name": "create_polyline"
+    },
+    {
+      "description": "创建矩形（左下角 x,y + 宽高，闭合多段线）。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "color": {
+            "default": null,
+            "description": "颜色：#RRGGBB、颜色名（white/red/green/blue/yellow/cyan/magenta/orange/gray）或 [r,g,b]；省略则随层",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "height": {
+            "description": "高度（> 0）",
+            "format": "double",
+            "type": "number"
+          },
+          "layer": {
+            "default": null,
+            "description": "目标图层名称（默认图层 0）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "linetype": {
+            "default": null,
+            "description": "线型：continuous / dashed / dashdot / dotted；省略则随层",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lineweight": {
+            "default": null,
+            "description": "线宽（非负数字）；省略则随层",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "transparency": {
+            "default": null,
+            "description": "透明度 0-1（0 不透明，1 完全透明）；省略则随层",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "width": {
+            "description": "宽度（> 0）",
+            "format": "double",
+            "type": "number"
+          },
+          "x": {
+            "description": "左下角 X",
+            "format": "double",
+            "type": "number"
+          },
+          "y": {
+            "description": "左下角 Y",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "type": "object"
+      },
+      "name": "create_rectangle"
+    },
+    {
+      "description": "创建样条曲线（points 为点列表，closed 控制是否闭合）。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "closed": {
+            "default": null,
+            "description": "是否闭合，默认 false",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "color": {
+            "default": null,
+            "description": "颜色：#RRGGBB、颜色名（white/red/green/blue/yellow/cyan/magenta/orange/gray）或 [r,g,b]；省略则随层",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "layer": {
+            "default": null,
+            "description": "目标图层名称（默认图层 0）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "linetype": {
+            "default": null,
+            "description": "线型：continuous / dashed / dashdot / dotted；省略则随层",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lineweight": {
+            "default": null,
+            "description": "线宽（非负数字）；省略则随层",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "points": {
+            "description": "样条控制/插值点 [[x,y], ...]，至少 2 个点",
+            "items": {
+              "items": {
+                "format": "double",
+                "type": "number"
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "transparency": {
+            "default": null,
+            "description": "透明度 0-1（0 不透明，1 完全透明）；省略则随层",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "points"
+        ],
+        "type": "object"
+      },
+      "name": "create_spline"
+    },
+    {
+      "description": "创建单行文字（插入点、字高与内容）。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "color": {
+            "default": null,
+            "description": "颜色：#RRGGBB、颜色名（white/red/green/blue/yellow/cyan/magenta/orange/gray）或 [r,g,b]；省略则随层",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "content": {
+            "description": "文字内容",
+            "type": "string"
+          },
+          "height": {
+            "description": "文字高度（> 0）",
+            "format": "double",
+            "type": "number"
+          },
+          "layer": {
+            "default": null,
+            "description": "目标图层名称（默认图层 0）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "linetype": {
+            "default": null,
+            "description": "线型：continuous / dashed / dashdot / dotted；省略则随层",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lineweight": {
+            "default": null,
+            "description": "线宽（非负数字）；省略则随层",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "transparency": {
+            "default": null,
+            "description": "透明度 0-1（0 不透明，1 完全透明）；省略则随层",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "x": {
+            "description": "插入点 X",
+            "format": "double",
+            "type": "number"
+          },
+          "y": {
+            "description": "插入点 Y",
+            "format": "double",
+            "type": "number"
+          }
+        },
+        "required": [
+          "x",
+          "y",
+          "height",
+          "content"
+        ],
+        "type": "object"
+      },
+      "name": "create_text"
+    },
+    {
+      "description": "按 UUID 列表删除实体（可撤销）。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "uuids": {
+            "description": "实体 UUID 列表（1-500 个）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "uuids"
+        ],
+        "type": "object"
+      },
+      "name": "delete_entities"
+    },
+    {
+      "description": "删除图层（图层 0 与仍被实体引用的图层不可删除）。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "name": {
+            "description": "要删除的图层名称（图层 0 与仍被实体引用的图层不可删除）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "delete_layer"
+    },
+    {
+      "description": "将当前文档导出为 DXF（R12 ASCII 子集）。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "path": {
+            "description": "导出的 DXF 文件路径（R12 ASCII）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "export_dxf"
+    },
+    {
+      "description": "获取当前文档信息：修订号、实体/图层数量、单位、包围盒、当前文件路径与是否有未保存修改。",
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "get_document_info"
+    },
+    {
+      "description": "按 UUID 获取单个实体的完整几何与样式信息。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "uuid": {
+            "description": "实体 UUID",
+            "type": "string"
+          }
+        },
+        "required": [
+          "uuid"
+        ],
+        "type": "object"
+      },
+      "name": "get_entity"
+    },
+    {
+      "description": "分页查询当前文档中的实体，可按图层名称与类型过滤；返回 UUID、图层、几何与样式。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "layer": {
+            "default": null,
+            "description": "按图层名称过滤（可选）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "default": null,
+            "description": "每页数量，默认 30，最大 200",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "offset": {
+            "default": null,
+            "description": "偏移量，默认 0",
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "type": {
+            "default": null,
+            "description": "按类型过滤：line/circle/arc/polyline/text/dimension/point/ellipse/spline/leader/table/hatch/image/block（可选）",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "name": "list_entities"
+    },
+    {
+      "description": "列出所有图层（名称、UUID、颜色、可见/锁定、线型、线宽、透明度、实体数量）。",
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "list_layers"
+    },
+    {
+      "description": "平移实体（按 UUID 列表，位移 dx,dy）。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "dx": {
+            "description": "X 方向位移",
+            "format": "double",
+            "type": "number"
+          },
+          "dy": {
+            "description": "Y 方向位移",
+            "format": "double",
+            "type": "number"
+          },
+          "uuids": {
+            "description": "实体 UUID 列表（1-500 个）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "uuids",
+          "dx",
+          "dy"
+        ],
+        "type": "object"
+      },
+      "name": "move_entities"
+    },
+    {
+      "description": "新建空白文档（仅保留默认图层 0），丢弃当前内存中的文档内容与绑定路径。",
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "new_document"
+    },
+    {
+      "description": "打开磁盘上的图纸文件：.rcad 原生工程或 .dxf（自动识别并导入为可编辑文档）。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "path": {
+            "description": "文件路径：.rcad 原生工程或 .dxf（自动识别）",
+            "type": "string"
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "open_document"
+    },
+    {
+      "description": "重做最近一次被撤销的修改。",
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "redo"
+    },
+    {
+      "description": "绕指定中心旋转实体（角度单位度，逆时针为正）。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "angle_deg": {
+            "description": "旋转角度（度，逆时针为正）",
+            "format": "double",
+            "type": "number"
+          },
+          "cx": {
+            "description": "旋转中心 X",
+            "format": "double",
+            "type": "number"
+          },
+          "cy": {
+            "description": "旋转中心 Y",
+            "format": "double",
+            "type": "number"
+          },
+          "uuids": {
+            "description": "实体 UUID 列表（1-500 个）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "uuids",
+          "cx",
+          "cy",
+          "angle_deg"
+        ],
+        "type": "object"
+      },
+      "name": "rotate_entities"
+    },
+    {
+      "description": "保存当前文档为原生 .rcad 工程文件。省略 path 时保存到当前已绑定的工程文件。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "path": {
+            "default": null,
+            "description": "保存路径（.rcad）；省略则保存到当前已绑定的工程文件",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "name": "save_document"
+    },
+    {
+      "description": "以指定基点和比例缩放实体（factor > 0）。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "cx": {
+            "description": "缩放基点 X",
+            "format": "double",
+            "type": "number"
+          },
+          "cy": {
+            "description": "缩放基点 Y",
+            "format": "double",
+            "type": "number"
+          },
+          "factor": {
+            "description": "缩放比例（> 0）",
+            "format": "double",
+            "type": "number"
+          },
+          "uuids": {
+            "description": "实体 UUID 列表（1-500 个）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "uuids",
+          "cx",
+          "cy",
+          "factor"
+        ],
+        "type": "object"
+      },
+      "name": "scale_entities"
+    },
+    {
+      "description": "撤销最近一次修改（事务级撤销）。",
+      "inputSchema": {
+        "properties": {},
+        "type": "object"
+      },
+      "name": "undo"
+    },
+    {
+      "description": "修改实体的样式覆盖（颜色、线型、线宽、透明度）；未提供的字段保持原值。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "color": {
+            "default": null,
+            "description": "颜色：#RRGGBB、颜色名（white/red/green/blue/yellow/cyan/magenta/orange/gray）或 [r,g,b]；省略则随层",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "layer": {
+            "default": null,
+            "description": "目标图层名称（默认图层 0）",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "linetype": {
+            "default": null,
+            "description": "线型：continuous / dashed / dashdot / dotted；省略则随层",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lineweight": {
+            "default": null,
+            "description": "线宽（非负数字）；省略则随层",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "transparency": {
+            "default": null,
+            "description": "透明度 0-1（0 不透明，1 完全透明）；省略则随层",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "uuids": {
+            "description": "实体 UUID 列表（1-500 个）",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "uuids"
+        ],
+        "type": "object"
+      },
+      "name": "update_entity_style"
+    },
+    {
+      "description": "修改已有图层的颜色、线型、线宽、透明度、可见性或锁定状态。",
+      "inputSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "properties": {
+          "color": {
+            "default": null,
+            "description": "颜色：#RRGGBB、颜色名或 [r,g,b]",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "linetype": {
+            "default": null,
+            "description": "线型：continuous / dashed / dashdot / dotted",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lineweight": {
+            "default": null,
+            "description": "线宽（非负数字）",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "locked": {
+            "default": null,
+            "description": "是否锁定",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "要修改的图层名称",
+            "type": "string"
+          },
+          "transparency": {
+            "default": null,
+            "description": "透明度 0-1",
+            "format": "float",
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "visible": {
+            "default": null,
+            "description": "是否可见",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "name": "update_layer"
+    }
+  ],
+  "toolset_version": "1.0",
+  "transport": "streamable-http"
+}

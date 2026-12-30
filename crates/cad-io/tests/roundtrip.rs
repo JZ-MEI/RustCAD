@@ -623,3 +623,45 @@ fn markups_styles_and_new_geometry_roundtrip() {
     assert_eq!(loaded.markups().len(), 1);
     assert_eq!(loaded.text_styles().len(), 2);
 }
+
+#[test]
+fn save_and_load_io_errors_are_reported_without_panicking() {
+    let doc = sample_doc();
+    let dir = std::env::temp_dir().join(format!(
+        "rustcad-io-errors-{}-{}",
+        std::process::id(),
+        Uuid::now_v7()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    // 目标目录不存在：写入失败返回 Io 错误
+    let missing_dir = dir.join("no-such-dir").join("drawing.rcad");
+    match save_to_file(&doc, &missing_dir) {
+        Err(IoError::Io(_)) => {}
+        other => panic!("unexpected: {other:?}"),
+    }
+    // 目标是目录：打开工程失败返回 Io 错误
+    match load_from_file(&dir) {
+        Err(IoError::Io(_)) => {}
+        other => panic!("unexpected: {other:?}"),
+    }
+    // 不存在的文件：返回 Io 错误而不是 panic
+    assert!(matches!(
+        load_from_file(dir.join("missing.rcad")),
+        Err(IoError::Io(_))
+    ));
+    // 快照后台保存接口同样报告写入错误
+    let project = doc.to_project();
+    assert!(matches!(
+        cad_io::save_project_to_file(&project, &missing_dir),
+        Err(IoError::Io(_))
+    ));
+    assert!(matches!(
+        cad_io::save_to_file(&doc, &dir),
+        Err(IoError::Io(_))
+    ));
+    let saved = dir.join("snapshot.rcad");
+    cad_io::save_project_to_file(&project, &saved).unwrap();
+    let loaded = load_from_file(&saved).unwrap();
+    assert_eq!(loaded.to_project(), project);
+    let _ = std::fs::remove_dir_all(&dir);
+}

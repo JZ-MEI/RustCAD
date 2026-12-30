@@ -1,8 +1,17 @@
-//! 原生工程容器布局与 `manifest.json` 结构。
+//! 原生工程容器布局与 `manifest.json` 结构（v11，1.0 起冻结）。
 //!
 //! 容器为 zip 归档，包含两个条目：
 //! - `manifest.json`：格式版本、应用信息、图层定义、几何数据描述；
-//! - `geometry.bin`：postcard 编码的 `Vec<EntityData>`（二进制几何）。
+//! - `geometry.bin`：postcard 编码的 `GeometryPayload`（v4 起；v1–v3 旧文件为 `Vec<EntityData>`）。
+//!
+//! 冻结契约（详见根目录 README「接口与格式冻结」）：
+//! - 顶层与 `document` 字段集合由 `tests/format_contract.rs` 强制校验；
+//! - 运行时附加元数据（块属性、关联标注、填充图案/孤岛、PDF 底图页码）以 UUID 侧车数组保存在
+//!   `document` 中，不改变 `geometry.bin` 的 postcard 结构；
+//! - 修改字段语义或 postcard 布局必须升级 [`CURRENT_FORMAT_VERSION`] 并补充单步迁移与历史样例；
+//!   几何枚举新增变体只允许追加在末尾；
+//! - 加载器接受 [`MIN_SUPPORTED_FORMAT_VERSION`]～[`CURRENT_FORMAT_VERSION`] 的逐级迁移，
+//!   高于当前版本返回 [`crate::IoError::UnsupportedVersion`]（提示升级 RustCAD），保存始终写当前版本。
 
 use cad_core::{
     BlockAttributeDefinitionRecord, BlockAttributeValueRecord, BlockData, Constraint,
@@ -13,8 +22,14 @@ use cad_core::{
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// 当前原生工程格式版本。
+/// 当前原生工程格式版本（1.0 起冻结为 v11；修改字段布局必须升级版本并补充迁移）。
 pub const CURRENT_FORMAT_VERSION: u32 = 11;
+/// 加载器支持的最低格式版本（v1 起可逐级迁移到当前版本）。
+pub const MIN_SUPPORTED_FORMAT_VERSION: u32 = 1;
+/// 读取 `manifest.json` 的最大解压字节数（防 zip bomb / 损坏文件导致内存暴涨）。
+pub const MAX_MANIFEST_BYTES: u64 = 64 * 1024 * 1024;
+/// 读取 `geometry.bin` 的最大解压字节数。
+pub const MAX_GEOMETRY_BYTES: u64 = 512 * 1024 * 1024;
 /// 应用名称（写入 manifest）。
 pub const APP_NAME: &str = "RustCAD";
 /// manifest 条目名。

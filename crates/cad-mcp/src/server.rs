@@ -1,6 +1,14 @@
 //! Streamable HTTP MCP Server（rmcp 适配层）。
 //!
 //! 只暴露 `/mcp`（需 Bearer Token）与 `/health`（存活探测），默认仅监听本机。
+//!
+//! 接口契约（toolset v1.0，1.0 起冻结）：
+//! - 30 个工具的名称、描述与 `inputSchema` 冻结在 `contracts/tools_v1.json`，
+//!   由本模块单元测试强制校验；
+//! - 成功结果为 JSON 文本（修改类含 `"ok": true`），失败为 MCP 工具错误
+//!   （`isError=true`）中文文本，例如未知工具固定返回 `未知工具：<name>`；
+//! - 1.x 仅允许向后兼容新增（新工具或可选字段）并同步更新契约快照与文档；
+//!   不兼容变更必须提升工具集主版本。
 
 use crate::auth::{AuthState, require_bearer};
 use crate::bridge::BridgeClient;
@@ -796,6 +804,108 @@ mod tests {
             parent_pid: None,
             bridge: None,
         }
+    }
+
+    fn tools_contract_json() -> String {
+        let router = CadMcpServer::tool_router();
+        let mut tools: Vec<Value> = router
+            .list_all()
+            .into_iter()
+            .map(|tool| {
+                let mut value = serde_json::to_value(&tool).expect("serialize MCP tool");
+                // description 属于契约的一部分；缺失时显式写 null，避免不同 rmcp 版本省略字段
+                if let Some(object) = value.as_object_mut() {
+                    object
+                        .entry("description".to_string())
+                        .or_insert(Value::Null);
+                }
+                value
+            })
+            .collect();
+        tools.sort_by(|a, b| {
+            a["name"]
+                .as_str()
+                .unwrap_or_default()
+                .cmp(b["name"].as_str().unwrap_or_default())
+        });
+        let envelope = json!({
+            "toolset_version": TOOLSET_VERSION,
+            "transport": "streamable-http",
+            "endpoint": "/mcp",
+            "auth_header": "Authorization: Bearer <token>",
+            "tools": tools,
+        });
+        format!("{}\n", serde_json::to_string_pretty(&envelope).unwrap())
+    }
+
+    #[test]
+    fn toolset_version_is_frozen() {
+        assert_eq!(TOOLSET_VERSION, "1.0");
+    }
+
+    #[test]
+    fn tools_contract_snapshot_is_frozen() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("contracts/tools_v1.json");
+        let expected = std::fs::read_to_string(&path)
+            .unwrap_or_else(|error| panic!("无法读取 MCP 契约快照 {}: {error}", path.display()));
+        assert_eq!(
+            tools_contract_json(),
+            expected,
+            "MCP 工具接口契约发生变化：1.0 起冻结工具名/参数/输出；如为非破坏性新增请审阅并更新 contracts/tools_v1.json"
+        );
+    }
+
+    #[test]
+    #[ignore = "用于维护者更新 contracts/tools_v1.json"]
+    fn regenerate_tools_contract_snapshot() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("contracts");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("tools_v1.json"), tools_contract_json()).unwrap();
+    }
+
+    #[test]
+    fn tool_contract_shapes_and_error_messages_are_stable() {
+        let contract: Value = serde_json::from_str(&tools_contract_json()).unwrap();
+        let tools = contract["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 30);
+        for tool in tools {
+            let name = tool["name"].as_str().expect("tool name");
+            let schema = &tool["inputSchema"];
+            assert_eq!(schema["type"], "object", "{name} inputSchema");
+            assert!(
+                schema.get("properties").is_some(),
+                "{name} inputSchema missing properties"
+            );
+            assert!(tool.get("description").is_some(), "{name} description");
+        }
+        // 代表性错误信息属于客户端可依赖的稳定文本契约
+        let mut state = CadState::new();
+        assert_eq!(
+            crate::tools::call(&mut state, "does_not_exist", &json!({})).unwrap_err(),
+            "未知工具：does_not_exist"
+        );
+        assert_eq!(
+            crate::tools::call(&mut state, "get_entity", &json!({"uuid": "bad"})).unwrap_err(),
+            "uuid 格式非法"
+        );
+        assert_eq!(
+            crate::tools::call(&mut state, "create_layer", &json!({"name": "  "})).unwrap_err(),
+            "图层名不能为空"
+        );
+        assert_eq!(
+            crate::tools::call(&mut state, "create_entities_batch", &json!({"items": [42]}))
+                .unwrap_err(),
+            "items[0] 必须是对象"
+        );
+    }
+
+    #[tokio::test]
+    async fn health_reports_frozen_toolset_version() {
+        let value = health().await.0;
+        assert_eq!(value["ok"], true);
+        assert_eq!(value["service"], "rustcad-mcp");
+        assert_eq!(value["toolset_version"], "1.0");
+        assert_eq!(value["transport"], "http");
     }
 
     #[tokio::test]

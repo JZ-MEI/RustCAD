@@ -3,7 +3,8 @@
 use crate::error::IoError;
 use crate::manifest::{
     APP_NAME, AppInfo, CURRENT_FORMAT_VERSION, DocumentManifest, GEOMETRY_ENCODING, GEOMETRY_ENTRY,
-    GeometryInfo, GeometryPayload, MANIFEST_ENTRY, Manifest,
+    GeometryInfo, GeometryPayload, MANIFEST_ENTRY, MAX_GEOMETRY_BYTES, MAX_MANIFEST_BYTES,
+    Manifest,
 };
 use crate::migration::{RawProject, default_migrations, migrate};
 use cad_core::{Document, ProjectData};
@@ -17,10 +18,13 @@ fn file_options() -> SimpleFileOptions {
     SimpleFileOptions::default().compression_method(CompressionMethod::Deflated)
 }
 
-/// 把文档保存到任意可写可定位的流（如 `File`、`Cursor<Vec<u8>>`）。
-pub fn save_to_writer<W: Write + Seek>(doc: &Document, writer: W) -> Result<(), IoError> {
+/// 把脱敏快照（[`ProjectData`]）保存到任意可写可定位的流。
+/// 供后台线程在持有文档快照时执行序列化/压缩，避免阻塞 GUI 主线程。
+pub fn save_project_to_writer<W: Write + Seek>(
+    project: &cad_core::ProjectData,
+    writer: W,
+) -> Result<(), IoError> {
     let _span = tracing::debug_span!("project_save").entered();
-    let project = doc.to_project();
     let geometry_payload = GeometryPayload {
         entities: project.entities.clone(),
         blocks: project.blocks.clone(),
@@ -36,32 +40,32 @@ pub fn save_to_writer<W: Write + Seek>(doc: &Document, writer: W) -> Result<(), 
         },
         document: DocumentManifest {
             default_layer: project.default_layer,
-            layers: project.layers,
-            entity_styles: project.entity_styles,
+            layers: project.layers.clone(),
+            entity_styles: project.entity_styles.clone(),
             units: project.units,
-            named_views: project.named_views,
-            layer_states: project.layer_states,
-            markups: project.markups,
-            text_styles: project.text_styles,
-            current_text_style: project.current_text_style,
-            leader_styles: project.leader_styles,
-            current_leader_style: project.current_leader_style,
-            table_styles: project.table_styles,
-            current_table_style: project.current_table_style,
-            layouts: project.layouts,
-            current_layout: project.current_layout,
-            sheets: project.sheets,
-            sheet_set_title: project.sheet_set_title,
-            xrefs: project.xrefs,
-            constraints: project.constraints,
-            parameters: project.parameters,
-            block_definition_attributes: project.block_definition_attributes,
-            block_ref_attributes: project.block_ref_attributes,
-            dimension_associations: project.dimension_associations,
-            dimension_styles: project.dimension_styles,
-            current_dimension_style: project.current_dimension_style,
-            pdf_underlay_pages: project.pdf_underlay_pages,
-            hatch_patterns: project.hatch_patterns,
+            named_views: project.named_views.clone(),
+            layer_states: project.layer_states.clone(),
+            markups: project.markups.clone(),
+            text_styles: project.text_styles.clone(),
+            current_text_style: project.current_text_style.clone(),
+            leader_styles: project.leader_styles.clone(),
+            current_leader_style: project.current_leader_style.clone(),
+            table_styles: project.table_styles.clone(),
+            current_table_style: project.current_table_style.clone(),
+            layouts: project.layouts.clone(),
+            current_layout: project.current_layout.clone(),
+            sheets: project.sheets.clone(),
+            sheet_set_title: project.sheet_set_title.clone(),
+            xrefs: project.xrefs.clone(),
+            constraints: project.constraints.clone(),
+            parameters: project.parameters.clone(),
+            block_definition_attributes: project.block_definition_attributes.clone(),
+            block_ref_attributes: project.block_ref_attributes.clone(),
+            dimension_associations: project.dimension_associations.clone(),
+            dimension_styles: project.dimension_styles.clone(),
+            current_dimension_style: project.current_dimension_style.clone(),
+            pdf_underlay_pages: project.pdf_underlay_pages.clone(),
+            hatch_patterns: project.hatch_patterns.clone(),
         },
         geometry: GeometryInfo {
             file: GEOMETRY_ENTRY.to_string(),
@@ -79,7 +83,6 @@ pub fn save_to_writer<W: Write + Seek>(doc: &Document, writer: W) -> Result<(), 
     zip.finish()?;
 
     tracing::debug!(
-        revision = doc.revision().value(),
         entities = project.entities.len(),
         layers = manifest.document.layers.len(),
         manifest_bytes = manifest_json.len(),
@@ -87,6 +90,21 @@ pub fn save_to_writer<W: Write + Seek>(doc: &Document, writer: W) -> Result<(), 
         "project saved"
     );
     Ok(())
+}
+
+/// 把文档保存到任意可写可定位的流（如 `File`、`Cursor<Vec<u8>>`）。
+pub fn save_to_writer<W: Write + Seek>(doc: &Document, writer: W) -> Result<(), IoError> {
+    let project = doc.to_project();
+    save_project_to_writer(&project, writer)
+}
+
+/// 把工程快照保存到文件（后台保存/自动保存使用）。
+pub fn save_project_to_file(
+    project: &cad_core::ProjectData,
+    path: impl AsRef<std::path::Path>,
+) -> Result<(), IoError> {
+    let file = std::fs::File::create(path)?;
+    save_project_to_writer(project, file)
 }
 
 /// 保存到内存，返回完整 `.rcad` 字节。
@@ -107,7 +125,7 @@ pub fn load_from_reader<R: Read + Seek>(reader: R) -> Result<Document, IoError> 
     let _span = tracing::debug_span!("project_load").entered();
     let mut archive = ZipArchive::new(reader)?;
 
-    let manifest_bytes = read_entry_required(&mut archive, MANIFEST_ENTRY)?;
+    let manifest_bytes = read_entry_required(&mut archive, MANIFEST_ENTRY, MAX_MANIFEST_BYTES)?;
     let manifest_value: Value = serde_json::from_slice(&manifest_bytes)?;
     let format_version = manifest_value
         .get("format_version")
@@ -120,7 +138,7 @@ pub fn load_from_reader<R: Read + Seek>(reader: R) -> Result<Document, IoError> 
         .and_then(Value::as_str)
         .unwrap_or(GEOMETRY_ENTRY)
         .to_string();
-    let geometry_bytes = read_entry_required(&mut archive, &geometry_entry)?;
+    let geometry_bytes = read_entry_required(&mut archive, &geometry_entry, MAX_GEOMETRY_BYTES)?;
 
     let raw = RawProject {
         format_version,
@@ -215,13 +233,57 @@ pub fn load_from_file(path: impl AsRef<std::path::Path>) -> Result<Document, IoE
 fn read_entry_required<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     name: &str,
+    limit: u64,
 ) -> Result<Vec<u8>, IoError> {
-    let mut entry = match archive.by_name(name) {
+    let entry = match archive.by_name(name) {
         Ok(entry) => entry,
         Err(ZipError::FileNotFound) => return Err(IoError::MissingEntry(name.to_string())),
         Err(error) => return Err(error.into()),
     };
-    let mut buffer = Vec::new();
-    entry.read_to_end(&mut buffer)?;
+    if entry.size() > limit {
+        return Err(IoError::LimitExceeded {
+            entry: name.to_string(),
+            limit,
+        });
+    }
+    let mut buffer = Vec::with_capacity(entry.size().min(16 * 1024 * 1024) as usize);
+    // 压缩头中的 size 可能不可信，读取时再按上限截断校验
+    entry
+        .take(limit.saturating_add(1))
+        .read_to_end(&mut buffer)?;
+    if buffer.len() as u64 > limit {
+        return Err(IoError::LimitExceeded {
+            entry: name.to_string(),
+            limit,
+        });
+    }
     Ok(buffer)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn entry_size_limit_is_enforced() {
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = ZipWriter::new(&mut cursor);
+            writer
+                .start_file(MANIFEST_ENTRY, SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(b"0123456789abcdef").unwrap();
+            writer.finish().unwrap();
+        }
+        let bytes = cursor.into_inner();
+        let mut archive = ZipArchive::new(Cursor::new(bytes.as_slice())).unwrap();
+        let err = read_entry_required(&mut archive, MANIFEST_ENTRY, 8).unwrap_err();
+        assert!(matches!(
+            err,
+            IoError::LimitExceeded { ref entry, limit: 8 } if entry == MANIFEST_ENTRY
+        ));
+        let mut archive = ZipArchive::new(Cursor::new(bytes.as_slice())).unwrap();
+        let data = read_entry_required(&mut archive, MANIFEST_ENTRY, 64).unwrap();
+        assert_eq!(data, b"0123456789abcdef");
+    }
 }

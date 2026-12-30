@@ -14,9 +14,13 @@ pub enum IoError {
     MissingEntry(String),
     #[error("invalid geometry payload: {0}")]
     GeometryCodec(String),
+    #[error("archive entry '{entry}' exceeds size limit of {limit} bytes")]
+    LimitExceeded { entry: String, limit: u64 },
     #[error("manifest and payload mismatch: {0}")]
     ManifestMismatch(String),
-    #[error("unsupported project format version {found} (supported up to {supported})")]
+    #[error(
+        "工程文件格式版本 {found} 高于当前支持的最高版本 {supported}，请升级 RustCAD 后再打开（unsupported project format version {found}, supported up to {supported}）"
+    )]
     UnsupportedVersion { found: u32, supported: u32 },
     #[error("no migration available from format version {from} to {to}")]
     MissingMigration { from: u32, to: u32 },

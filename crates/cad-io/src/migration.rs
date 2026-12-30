@@ -110,7 +110,7 @@ fn migrate_v4_to_v5(mut raw: RawProject) -> Result<RawProject, IoError> {
     {
         document
             .entry("units".to_string())
-            .or_insert_with(|| json!({ "unit": "Millimeter", "decimals": 3 }));
+            .or_insert_with(|| json!({ "unit": "millimeter", "decimals": 3 }));
         document
             .entry("named_views".to_string())
             .or_insert_with(|| json!([]));
