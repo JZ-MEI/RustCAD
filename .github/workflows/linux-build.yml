@@ -1,13 +1,20 @@
 name: Linux Build
 
 on:
+  pull_request:
+    branches: [main, master]
   workflow_dispatch:
   push:
     branches: [main, master]
 
+concurrency:
+  group: linux-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   linux:
     runs-on: ubuntu-22.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -36,9 +43,11 @@ jobs:
           cargo test --workspace
 
       - name: Build Linux packages
+        if: github.event_name != 'pull_request'
         run: bash packaging/linux/build.sh
 
       - name: Upload artifacts
+        if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v4
         with:
           name: rustcad-linux
