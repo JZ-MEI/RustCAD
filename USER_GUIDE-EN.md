@@ -143,7 +143,8 @@ During a command, type directly in the command line or dynamic input box:
 
 ### DXF Import / Export
 - File → Import DXF… or `DXFIN`: runs on a background thread with a progress window so the UI stays responsive; after import an "DXF Import Notes" dialog lists unsupported/simplified items.
-- Supported: LINE, CIRCLE, ARC, LWPOLYLINE, POLYLINE, POINT, TEXT, MTEXT, block definitions/INSERT (including ATTDEF definitions and ATTRIB values, expanded using definition position/visibility and instance values); HATCH, DIMENSION, nested INSERT, non-uniform INSERT scaling and external references are skipped with notices.
+- Supported: LINE, CIRCLE, ARC, LWPOLYLINE, POLYLINE, POINT, TEXT, MTEXT, block definitions/INSERT (including ATTDEF definitions and ATTRIB values, expanded using definition position/visibility and instance values); HATCH, DIMENSION, ELLIPSE, SPLINE, LEADER, IMAGE, nested INSERT, non-uniform INSERT scaling and external references are skipped and listed in the import notes dialog.
+- See the "DXF Compatibility Matrix" in the project README for the full import/export matrix and regression fixtures; export is an R12 subset and does not include block references/attributes, lineweight or transparency.
 - File → Export DXF… or `DXFOUT`: exports an R12 ASCII DXF readable by other CAD tools.
 
 ### Image References
@@ -151,7 +152,7 @@ During a command, type directly in the command line or dynamic input box:
 
 ## 5. Printing & PDF
 
-- **Print preview**: `Ctrl+P` or File → Print Preview…; toggle landscape/portrait; preview uses a cached texture for smooth large drawings.
+- **Print preview**: `Ctrl+P` or File → Print Preview…; toggle landscape/portrait; the preview bitmap is built on a background thread and cached as a texture, so large drawings do not block the UI. PDF export, multi-page layout PDF and batch publishing also run in the background with status feedback; partial batch failures open a result window listing failed files.
 - **System printing**:
   - Windows: File → Print…, the Home toolbar "Print", or "Print…" in the preview window opens the system print dialog; choose printer and copies, then print (vector GDI output with Chinese support).
   - Linux: currently prints a temporary PDF through the system `lp` (CUPS); make sure CUPS is installed and configured.
@@ -192,7 +193,8 @@ Pages:
 Notes:
 - MCP tool calls operate on the live document in the current RustCAD window and repaint immediately; changes share the same undo/redo history;
 - If the port is occupied or the service fails to start, a dialog appears with "Open MCP Settings", "Retry" and "Close";
-- MCP toolset interface version v1.0 (30 tools); `/health` returns `toolset_version`;
+- MCP toolset interface version v1.0 is frozen (30 tools); `/health` returns `toolset_version`; tool names, arguments and success JSON fields remain backward compatible within 1.x;
+- Tool failures are returned to AI clients as error text (for example `未知工具：xxx`); native project format v11 is frozen, older `.rcad` files migrate automatically, and files newer than the supported version prompt the user to upgrade RustCAD;
 - Restart the AI client or reconnect MCP after first use or after resetting the token.
 
 ## 9. System Resources Panel
@@ -232,6 +234,8 @@ Click the pulse icon on the far-right icon rail to view:
 - **Chinese shows as boxes / missing in PDF**: install Chinese system fonts (e.g. `fonts-noto-cjk`); PDF Chinese text is converted to outlines using system fonts.
 - **A DXF import notes dialog appears**: some entities (HATCH, DIMENSION, nested blocks, xrefs, etc.) were skipped or simplified; review the list and recreate them as needed.
 - **How to clean recovery files**: choose ignore-and-delete in the startup recovery dialog, or restore each file and save it under a new name.
+- **PDF underlay shows "rendering in background" or "render failed"**: the first open renders the PDF page on a background thread and refreshes the canvas when done; if it fails, check whether the file is corrupt/encrypted or the page number is valid.
+- **Logs and crash diagnostics**: logs are stored at `%APPDATA%/RustCAD/logs/rustcad.log` (Linux: `~/.rustcad/logs/rustcad.log`); click "Open Log Folder" at the bottom of File → Settings. On crash, version, location and backtrace are appended to the log.
 
 ## License
 

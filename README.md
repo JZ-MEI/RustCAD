@@ -26,10 +26,10 @@ English docs: [README-EN.md](README-EN.md) · [USER_GUIDE-EN.md](USER_GUIDE-EN.m
 
 ### 文件与数据
 - 原生 `.rcad` 工程格式（zip + manifest + 二进制几何，带格式版本与迁移）
-- DXF 导入：后台线程 + 进度窗口 + 告警列表；支持 LINE / CIRCLE / ARC / LWPOLYLINE / POLYLINE / POINT / TEXT / MTEXT、块定义与 INSERT（含 ATTDEF 属性定义、ATTRIB 属性值与矩形阵列）；不支持的 HATCH / DIMENSION、嵌套 INSERT、非等比缩放 INSERT、外部参照等会跳过并明确告警
+- DXF 导入：后台线程 + 进度窗口 + 告警列表；支持 LINE / CIRCLE / ARC / LWPOLYLINE / POLYLINE / POINT / TEXT / MTEXT、块定义与 INSERT（含 ATTDEF 属性定义、ATTRIB 属性值与矩形阵列）；详细支持范围见下方「DXF 兼容性矩阵」，不支持的实体与 INSERT 变体会跳过并明确告警
 - DXF 导出：R12 ASCII 子集
 - 最近打开列表（最多 8 条）
-- 自动保存与崩溃恢复：支持固定目录（独立恢复副本）与直接覆盖源文件两种模式、自定义恢复目录、启动时多文件恢复/忽略删除
+- 自动保存与崩溃恢复：支持固定目录（独立恢复副本）与直接覆盖源文件两种模式、自定义恢复目录、启动时多文件恢复/忽略删除；自动保存在后台线程写入，不阻塞编辑
 - 多文档标签页：新建/打开/切换/关闭、未保存圆点、关闭确认、退出时保存已命名未保存标签页
 - 系统资源监视：右侧独立标签页，展示系统 CPU/物理内存/提交内存/系统盘与 RustCAD 当前进程 CPU/工作集/私有内存/峰值工作集/句柄数/运行时间（约 0.5 秒刷新；Windows 原生 API，Linux `/proc` + `statvfs`）
 
@@ -48,10 +48,10 @@ English docs: [README-EN.md](README-EN.md) · [USER_GUIDE-EN.md](USER_GUIDE-EN.m
 - 大图纸性能基准与视口裁剪回归测试
 
 ### 打印与 PDF
-- 打印预览：页面设置（纸张/横向纵向/边距）、缓存纹理预览
+- 打印预览：页面设置（纸张/横向纵向/边距）、后台线程计算位图并缓存纹理、完成后自动刷新显示
 - Windows 原生打印：系统打印对话框选择打印机、份数与属性，GDI 矢量输出，支持中文
 - Linux 打印：通过系统 `lp`（CUPS）输出临时 PDF
-- PDF 输出：矢量线框、样式化文字（字体族、宽度因子、倾斜角；中文转曲）、光栅图像与 PDF 底图嵌入（打印预览同步光栅化底图）
+- PDF 输出：矢量线框、样式化文字（字体族、宽度因子、倾斜角；中文转曲）、光栅图像与 PDF 底图嵌入（打印预览同步光栅化底图）；单页/多页布局/批量发布 PDF 均在后台线程执行，带状态与结果提示，批量发布部分失败会弹出失败清单
 - 布局与多页打印：布局/视口预览与编辑，按文档中的全部布局输出多页 PDF（每个视口按比例映射并裁剪到视口范围）；“发布 PDF”在存在布局时自动输出多页布局
 
 ### AI 与 MCP
@@ -65,7 +65,7 @@ English docs: [README-EN.md](README-EN.md) · [USER_GUIDE-EN.md](USER_GUIDE-EN.m
 - 系统资源采样、MCP 子进程生命周期与打印均提供 Linux 适配（打印走 CUPS）
 
 ### 当前限制
-- DXF 导入暂不支持 HATCH、DIMENSION 等实体（会在导入提示中列出），嵌套 INSERT/非等比缩放 INSERT/外部参照会跳过并告警
+- DXF 导入暂不支持 HATCH、DIMENSION、ELLIPSE、SPLINE、LEADER、IMAGE 等实体（会在导入提示中列出）；嵌套 INSERT/非等比缩放 INSERT/外部参照会跳过并告警；导出为 R12 子集，不导出块引用/块属性与线宽透明度，详见「DXF 兼容性矩阵」
 - 画布文字支持字体族与倾斜（斜体近似），宽度因子仅参与排版/居中，字形水平缩放与任意倾斜角在 PDF/打印中完整生效
 - 关联标注通过端点/中点/圆心捕捉建立，交点捕捉与连续标注暂不建立关联；填充图案为内置常用线型图案库，暂不支持自定义 `.pat` 文件与 SOLID 实体填充；PDF 底图依赖纯 Rust 渲染器，加密/密码保护 PDF 暂不支持；表格暂不支持合并单元格/公式
 - 直接打印仍为模型空间单页自适应；多页布局请通过“按布局输出多页 PDF”或发布 PDF 输出
@@ -88,6 +88,85 @@ English docs: [README-EN.md](README-EN.md) · [USER_GUIDE-EN.md](USER_GUIDE-EN.m
 - `cad-mcp` 类型只出现在 `cad-mcp` crate；工具薄封装 `cad-core` / `cad-io` 事务 API
 - 所有文档修改必须经 `Document::transact`，保证可撤销/重做与索引一致
 - 新增依赖需在开发评审中说明用途，并评估体积与许可
+
+## 接口与格式冻结（1.0）
+
+### 原生工程格式（`.rcad` v11）
+
+- 容器：zip 归档，固定包含 `manifest.json`（UTF-8 JSON）与 `geometry.bin`（postcard 二进制几何）。
+- `manifest.json` 顶层字段固定为 `format_version`、`app`（`name` / `version`）、`document`、`geometry`（`file` / `encoding` / `count`）。
+- `document` 字段固定为：`default_layer`、`layers`、`entity_styles`、`units`、`named_views`、`layer_states`、`markups`、`text_styles`、`current_text_style`、`leader_styles`、`current_leader_style`、`table_styles`、`current_table_style`、`layouts`、`current_layout`、`sheets`、`sheet_set_title`、`xrefs`、`constraints`、`parameters`、`block_definition_attributes`、`block_ref_attributes`、`dimension_associations`、`dimension_styles`、`current_dimension_style`、`pdf_underlay_pages`、`hatch_patterns`。
+- `geometry.bin`：v4 起为 `GeometryPayload { entities: Vec<EntityData>, blocks: Vec<BlockData> }`；v1–v3 旧文件为 `Vec<EntityData>`，加载时自动迁移。
+- 运行时附加元数据（块属性、关联标注锚点、HATCH 图案与孤岛、PDF 底图页码）以按块/实体 UUID 关联的侧车数组保存在 `manifest.document` 中，不改变既有 postcard 结构布局。
+- 版本历史：
+
+| 版本 | 主要变化 |
+|---|---|
+| v1 | 初始格式（图层、基础实体、`Vec<EntityData>` 几何） |
+| v2 | 图层线型/线宽、`entity_styles` |
+| v3 | 文字与尺寸标注实体 |
+| v4 | 图层/实体透明度、块定义；几何改为 `GeometryPayload` |
+| v5 | 单位、命名视图、图层状态、点实体 |
+| v6 | 批注、文字/引线/表格样式、椭圆/引线/样条 |
+| v7 | 布局视口、图纸集、外部参照、表格/填充/图像实体 |
+| v8 | 参数与约束 |
+| v9 | 文字样式 `font_family` |
+| v10 | 块属性（ATTDEF/ATTRIB）、关联标注锚点、命名标注样式 |
+| v11 | PDF 底图页码、HATCH 图案与孤岛；1.0 冻结版本 |
+
+- 兼容策略：加载器支持 v1–v11 并逐级自动迁移；保存始终写入当前版本 v11；遇到高于当前版本的文件返回 `IoError::UnsupportedVersion`，提示用户升级 RustCAD 后再打开。1.x 后续版本仅允许通过“新增格式版本 + 单步迁移”保持向后兼容；修改既有字段语义或 `geometry.bin` 的 postcard 结构必须升级格式版本，几何枚举新增变体只允许追加在末尾。
+- 冻结契约测试：`crates/cad-io/tests/format_contract.rs`、`crates/cad-io/tests/fixtures/format/v1.rcad`～`v11.rcad`、`crates/cad-io/tests/snapshots/`。
+
+### MCP 工具接口（v1.0）
+
+- 传输：Streamable HTTP，MCP 端点 `/mcp`，健康检查 `GET /health`（返回 `ok`、`service`、`version`、`toolset_version`、`transport`）；请求必须携带 `Authorization: Bearer <token>`。
+- 冻结工具集（30 个）：`get_document_info`、`new_document`、`open_document`、`save_document`、`export_dxf`、`undo`、`redo`、`list_layers`、`create_layer`、`update_layer`、`delete_layer`、`list_entities`、`get_entity`、`create_line`、`create_polyline`、`create_rectangle`、`create_circle`、`create_arc`、`create_ellipse`、`create_point`、`create_text`、`create_spline`、`create_entities_batch`、`move_entities`、`copy_entities`、`rotate_entities`、`scale_entities`、`update_entity_style`、`delete_entities`、`clear_document`。
+- 参数 Schema：使用 MCP `inputSchema`（JSON Schema）；名称与参数定义以 `crates/cad-mcp/contracts/tools_v1.json` 为冻结快照，由 `cargo test -p cad-mcp` 强制校验。
+- 返回约定：成功结果统一为 JSON 文本，修改类工具包含 `"ok": true` 及结果字段；工具失败通过 MCP 工具错误（`isError=true`）返回中文错误文本，例如未知工具固定为 `未知工具：<name>`。
+- 版本策略：`TOOLSET_VERSION = 1.0` 起冻结；1.x 仅允许向后兼容的新增（新增工具或可选字段）并同步更新契约快照与文档；工具重命名、删除、必填参数或返回结构的不兼容变更必须提升工具集主版本并在文档说明。
+- 客户端配置示例：
+
+```json
+{
+  "mcpServers": {
+    "rustcad": {
+      "type": "http",
+      "url": "http://127.0.0.1:47921/mcp",
+      "headers": {
+        "Authorization": "Bearer <你的 Token>"
+      }
+    }
+  }
+}
+```
+
+## DXF 兼容性矩阵
+
+> 回归样本位于 `crates/cad-io/tests/fixtures/dxf/`，由 `cargo test -p cad-io --test dxf_compat` 强制校验。样本覆盖 R12/AC1009、R2000/AC1015、LWPOLYLINE/MTEXT、块/ATTDEF/ATTRIB 以及不支持实体/异常 INSERT 场景。
+>
+> **1.0 决策**：DXF 导入不新增 `HATCH`、`DIMENSION`、`ELLIPSE`、`SPLINE`、`LEADER`、`IMAGE` 等实体支持，统一在兼容性矩阵中明确列为不支持并通过导入告警提示；导出继续使用 R12 子集并将复杂实体扁平化为基础图元。1.x 可按需求优先补充 `HATCH` / `DIMENSION` / `ELLIPSE` 导入与块/属性导出。
+
+### 导入支持
+
+| 类别 | 支持 | 简化/需注意 | 不支持（跳过并告警） |
+|---|---|---|---|
+| 基本图元 | `LINE`、`CIRCLE`、`ARC`、`POINT`、`POLYLINE`（2D） | `LWPOLYLINE`：保留顶点与闭合标志，bulge 圆弧段按直线段处理并告警 | 网格/多面体 `POLYLINE` |
+| 文字 | `TEXT`（单行）、`MTEXT`（纯文本、`\P` 换行、`\U+XXXX` 转义） | `MTEXT` 字体/颜色/字高等格式控制码被剥离；对齐、旋转、字宽等文本样式不导入 | 非 ASCII 旧编码（GBK/ANSI_936）中文可能乱码，建议另存 UTF-8 或使用 `\U+XXXX` |
+| 块与属性 | `BLOCK`、普通等比 `INSERT`（含旋转、矩形阵列）、`ATTDEF`、`ATTRIB` | 阵列超过 100×100 或 2000 个实例会截断并告警；块内组件变换只支持相似变换 | 块内嵌套 `INSERT`、非等比缩放 `INSERT`、缺失块定义、外部参照块；空标签属性定义 |
+| 图层与样式 | 图层名、ACI 颜色、可见性、锁定、常见线型（`CONTINUOUS` / `DASHED` / `HIDDEN` / `CENTER` / `PHANTOM` / `DOT` 等按名称归类）、线宽（组码 370） | 未知线型回退为实线或随层并告警；仅支持 ACI 索引色 | 透明度、真彩色（24 位色）、自定义线型图案、标注样式/文字样式/表格样式表 |
+| 标注/注释/填充 | — | — | `DIMENSION`、`HATCH`（导入告警提示，可在 RustCAD 中重新创建）；`MLEADER`、`ACAD_TABLE`、`IMAGE` |
+| 其他实体 | — | — | `ELLIPSE`、`SPLINE`、`LEADER`、`3DFACE`、`SOLID`、`REGION` 等统一计入“其他实体”告警 |
+| 文件格式 | ASCII DXF 文本（R12～R2018 常见写法），容忍 BOM、`\r\r\n`、孤立 `\r` | 单个文件上限 256 MiB | 二进制 DXF、DWG、加密/压缩归档 |
+
+### 导出支持（R12 / AC1009 ASCII 子集）
+
+| 图元 | 导出方式 | 说明 |
+|---|---|---|
+| `LINE` / `CIRCLE` / `ARC` / `POLYLINE` / `POINT` / `TEXT` | 原生 R12 实体 | `POLYLINE` 使用 `POLYLINE + VERTEX + SEQEND`；`TEXT` 仅写位置/字高/内容 |
+| `ELLIPSE` / `SPLINE` | 96 段 / 采样 `POLYLINE` | 曲线被离散近似 |
+| `DIMENSION` / `LEADER` / `TABLE` / `HATCH` / `IMAGE`（含 PDF 底图） | 展开为 `LINE` / `TEXT` | 标注数值与绘制结果保留为基本图元，不保留关联与语义；图像仅导出外框 |
+| `BLOCK` 参照 | 跳过不导出 | `BLOCKS` 段为空；块定义、块属性与块引用不导出 |
+| 图层/样式 | 图层名、ACI 颜色、可见性（负色号）、锁定标记、4 种内置线型；实体覆盖的颜色/线型 | 不导出线宽、透明度、真彩色、文字样式字体、标注样式 |
 
 ## Workspace 结构
 
@@ -135,7 +214,25 @@ Linux 发布注意：
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `cargo test --workspace`
 
-测试覆盖几何属性、事务/撤销、原生格式往返与迁移、DXF 导入、渲染离散/裁剪、AI 工具、MCP 桥接、打印预览/PDF 与系统资源解析。大图纸性能基准见 `crates/cad-app/tests/large_drawing_perf.rs`（默认忽略，按需以 Release 模式手动运行）。
+测试覆盖几何属性、事务/撤销、原生格式往返与迁移（v1–v11 历史样例）、DXF 导入与大小限制、渲染离散/裁剪、PDF 底图异步渲染与错误边界、AI 工具、MCP 契约快照、打印预览/PDF 与系统资源解析。大图纸基准见 `crates/cad-app/tests/large_drawing_perf.rs`（默认忽略，按需以 Release 模式手动运行）：
+
+```bash
+cargo test --release -p cad-app --test large_drawing_perf -- --ignored --nocapture
+```
+
+基准包含 10 万基础图元流水线，以及 12 万实体新功能场景（块属性、关联标注、HATCH 图案与孤岛、PDF 底图异步渲染、读写/往返）和长时运行稳定性压力测试。Release 手动基准阈值与参考结果：
+
+- 12 万实体场景构建 < 2s、PDF 底图后台渲染 < 10s、HATCH 孤岛展开 < 5s、保存/加载 `.rcad` < 10s
+- 长时运行压力测试（20 轮编辑/撤销重做/场景/保存加载）：撤销深度不超过 200，进程常驻内存增长 < 256 MiB
+- 最近一次 Windows 本机 Release 参考：120,201 实体场景构建约 21ms、保存 `.rcad` 约 113ms、加载约 83ms；长时压力测试 20 轮 RSS 峰值约 27 MiB
+
+## 日志与诊断
+
+- 运行日志写入 `%APPDATA%/RustCAD/logs/rustcad.log`（Linux：`~/.rustcad/logs/rustcad.log`），超过 4 MiB 启动时轮转为 `rustcad.log.1`；在终端运行时同时输出到 stderr，可用 `RUST_LOG` 覆盖日志级别。
+- 崩溃由 panic hook 记录应用版本、系统、线程、位置、panic 信息与 backtrace 到日志文件。
+- 「设置」窗口底部提供「打开日志目录」按钮，便于排查问题。
+- PDF 底图首次渲染在后台线程执行，属性面板显示「正在后台渲染 / 渲染失败」状态，完成后画布自动刷新；PDF 文件上限 256 MiB、单张图像最大 16384×16384 且解码内存上限 256 MiB；`.rcad` 归档对 manifest/geometry 解压大小设上限，DXF 导入上限 256 MiB。
+- 打开、保存、自动保存、DXF 导入、PDF 底图/图像解码失败等会在状态栏/Toast 中提示并记录日志。
 
 ## 打包发布
 
@@ -145,7 +242,7 @@ Linux 发布注意：
 ## 开发约定
 
 - 几何、文档与 IO 能力优先沉淀在 `cad-core` / `cad-io`，GUI 与 MCP 复用同一套事务接口
-- 耗时任务（文件导入、网络请求、打印准备）不得阻塞 GUI 主线程
+- 耗时任务（文件导入、网络请求、PDF 底图渲染等）不得阻塞 GUI 主线程；当前 PDF 底图使用后台线程渲染并缓存
 - 提交前保持 format、clippy 与 workspace 测试全部通过
 
 ## 第三方资源

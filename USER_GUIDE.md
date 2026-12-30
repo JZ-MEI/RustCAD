@@ -143,7 +143,8 @@ English version: [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 
 ### DXF 导入/导出
 - 文件 → 导入 DXF… 或命令 `DXFIN`：在后台线程导入，过程中显示进度窗口，界面保持响应；导入完成若有不支持/简化的内容，会弹出「DXF 导入提示」列出告警。
-- 支持：LINE、CIRCLE、ARC、LWPOLYLINE、POLYLINE、POINT、TEXT、MTEXT，以及块定义/INSERT（含 ATTDEF 属性定义与 ATTRIB 属性值，按定义位置/可见性与实例值展开）；HATCH、DIMENSION、嵌套 INSERT、非等比缩放 INSERT、外部参照等会跳过并提示。
+- 支持：LINE、CIRCLE、ARC、LWPOLYLINE、POLYLINE、POINT、TEXT、MTEXT，以及块定义/INSERT（含 ATTDEF 属性定义与 ATTRIB 属性值，按定义位置/可见性与实例值展开）；HATCH、DIMENSION、ELLIPSE、SPLINE、LEADER、IMAGE、嵌套 INSERT、非等比缩放 INSERT、外部参照等会跳过并在提示窗口中列出。
+- 完整导入/导出支持矩阵与回归样本见项目 README 的「DXF 兼容性矩阵」；导出为 R12 子集，块引用/块属性和线宽/透明度不会导出。
 - 文件 → 导出 DXF… 或 `DXFOUT`：导出 R12 ASCII DXF，便于其他 CAD 打开。
 
 ### 图像参照
@@ -151,7 +152,7 @@ English version: [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 
 ## 5. 打印与 PDF
 
-- **打印预览**：`Ctrl+P` 或 文件 → 打印预览…；可调整横向/纵向，预览使用缓存纹理保证大图纸流畅。
+- **打印预览**：`Ctrl+P` 或 文件 → 打印预览…；可调整横向/纵向，预览在后台线程生成位图并缓存纹理，大图纸不阻塞界面。输出 PDF、多页布局 PDF 与批量发布同样在后台执行，状态栏显示进度，完成后弹出提示；批量发布有失败时会弹出结果窗口列出失败文件。
 - **系统打印**：
   - Windows：文件 → 打印…、常用工具栏「打印」或预览窗口「打印…」，弹出系统打印对话框，选择打印机与份数后直接打印（GDI 矢量输出，支持中文）。
   - Linux：当前通过系统 `lp`（CUPS）打印临时 PDF，请确保已安装并配置 CUPS。
@@ -192,7 +193,8 @@ English version: [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 说明：
 - MCP 工具调用实时作用于当前 RustCAD 窗口的图纸并立即刷新画布，修改走同一撤销/重做历史；
 - 若端口被占用或服务启动失败，会弹出提示框，可「打开 MCP 设置」「重试」或「关闭」；
-- MCP 工具接口版本 v1.0（30 个工具），`/health` 返回 `toolset_version`；
+- MCP 工具接口版本 v1.0 已冻结（30 个工具），`/health` 返回 `toolset_version`；工具名、参数与成功返回的 JSON 字段在 1.x 内保持向后兼容；
+- 工具失败时 AI 客户端会收到错误文本（例如 `未知工具：xxx`）；原生工程文件格式 v11 已冻结，旧版本 `.rcad` 自动迁移，高于当前版本的文件会提示升级 RustCAD；
 - 首次使用或重置 Token 后，请重启 AI 客户端或重新连接 MCP。
 
 ## 9. 系统资源面板
@@ -232,6 +234,8 @@ English version: [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 - **中文显示为方框/PDF 中文缺失**：安装系统中文字体（如 `fonts-noto-cjk`）；PDF 中文会按系统字体轮廓转曲。
 - **DXF 导入后有提示窗口**：表示部分实体（如 HATCH、DIMENSION、嵌套块、外部参照等）未导入或被简化，请查看提示列表并按需手工补充。
 - **如何清理未保存的恢复文件**：启动时的恢复对话框可选择忽略并删除，或逐个恢复后另存。
+- **PDF 底图显示“正在后台渲染”或“渲染失败”**：首次打开 PDF 底图会在后台渲染，完成后画布自动刷新；若失败请检查文件是否损坏/加密或页码是否有效。
+- **日志与崩溃诊断**：日志位于 `%APPDATA%/RustCAD/logs/rustcad.log`（Linux：`~/.rustcad/logs/rustcad.log`），可在「文件 → 设置」底部点击「打开日志目录」；程序崩溃时会把版本、位置与 backtrace 追加到日志。
 
 ## 许可证
 

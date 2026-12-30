@@ -25,10 +25,10 @@ User guide: [USER_GUIDE-EN.md](USER_GUIDE-EN.md) (English) · [USER_GUIDE.md](US
 
 ### Files & Data
 - Native `.rcad` project format (zip + manifest + binary geometry, with format versioning and migration)
-- DXF import: background thread + progress window + warning list; supports LINE / CIRCLE / ARC / LWPOLYLINE / POLYLINE / POINT / TEXT / MTEXT, block definitions and INSERT (with ATTDEF definitions, ATTRIB values and rectangular arrays); unsupported HATCH / DIMENSION, nested INSERT, non-uniform INSERT scaling and external references are skipped with explicit warnings
+- DXF import: background thread + progress window + warning list; supports LINE / CIRCLE / ARC / LWPOLYLINE / POLYLINE / POINT / TEXT / MTEXT, block definitions and INSERT (with ATTDEF definitions, ATTRIB values and rectangular arrays); see the "DXF Compatibility Matrix" below for the full support scope; unsupported entities and INSERT variants are skipped with explicit warnings
 - DXF export: R12 ASCII subset
 - Recent files list (up to 8 entries)
-- Autosave and crash recovery: fixed-folder (separate recovery copies) and overwrite-source modes, custom recovery directory, multi-file recovery/delete-ignore on startup
+- Autosave and crash recovery: fixed-folder (separate recovery copies) and overwrite-source modes, custom recovery directory, multi-file recovery/delete-ignore on startup; autosave writes on a background thread without blocking editing
 - Multi-document tabs: new/open/switch/close, unsaved dot indicator, close confirmation, saving named dirty tabs on exit
 - System resource monitor: dedicated right-side tab showing system CPU/physical memory/commit memory/system disk and RustCAD process CPU/working set/private memory/peak working set/handles/uptime (refreshed about every 0.5 s; native Windows APIs, Linux `/proc` + `statvfs`)
 
@@ -47,10 +47,10 @@ User guide: [USER_GUIDE-EN.md](USER_GUIDE-EN.md) (English) · [USER_GUIDE.md](US
 - Large-drawing performance benchmark and viewport culling regression tests
 
 ### Printing & PDF
-- Print preview: page setup (paper/landscape-portrait/margins), cached texture preview
+- Print preview: page setup (paper/landscape-portrait/margins), bitmap computed on a background thread and cached as a texture, refreshed automatically when ready
 - Native Windows printing: system print dialog for printer, copies and properties, vector GDI output with Chinese text support
 - Linux printing: temporary PDF via system `lp` (CUPS)
-- PDF export: vector wireframe, styled text (font family, width factor, oblique angle; Chinese converted to outlines), embedded raster images and PDF underlays (rasterized in print preview)
+- PDF export: vector wireframe, styled text (font family, width factor, oblique angle; Chinese converted to outlines), embedded raster images and PDF underlays (rasterized in print preview); single-page, multi-page layout and batch PDF publishing run on background threads with progress/result feedback, and partial batch failures open a failure list dialog
 - Layouts and multi-page printing: layout/viewport preview and editing; export a multi-page PDF for all layouts (each viewport mapped by scale and clipped to its bounds); Publish PDF automatically emits all layouts when layouts exist
 
 ### AI & MCP
@@ -64,7 +64,7 @@ User guide: [USER_GUIDE-EN.md](USER_GUIDE-EN.md) (English) · [USER_GUIDE.md](US
 - Linux adaptations for system monitoring, MCP child-process lifecycle and printing via CUPS
 
 ### Current Limitations
-- DXF import does not yet support HATCH, DIMENSION, etc. (listed in import warnings); nested INSERT, non-uniform INSERT scaling and xrefs are skipped with warnings
+- DXF import does not yet support HATCH, DIMENSION, ELLIPSE, SPLINE, LEADER, IMAGE, etc. (listed in import warnings); nested INSERT, non-uniform INSERT scaling and xrefs are skipped with warnings; export is an R12 subset without block references/attributes, lineweights or transparency; see the "DXF Compatibility Matrix"
 - Canvas text supports font family and oblique (approximated as italic); width factor only affects layout/centering, while exact horizontal scaling and arbitrary oblique angles are applied in PDF/printing
 - Associative dimensions are created via endpoint/midpoint/center snaps; intersection snaps and continue dimensions are not associated yet; hatch patterns are a built-in library of common line patterns without custom `.pat` files or SOLID fills; PDF underlays use a pure-Rust renderer and do not support encrypted/password-protected PDFs yet; table cell merge/formulas are not supported
 - Direct printing still fits model space to a single page; use "Export all layouts as multi-page PDF" or Publish PDF for multiple pages
@@ -87,6 +87,85 @@ User guide: [USER_GUIDE-EN.md](USER_GUIDE-EN.md) (English) · [USER_GUIDE.md](US
 - `cad-mcp` types stay inside the `cad-mcp` crate; tools are thin wrappers over `cad-core` / `cad-io` transaction APIs
 - All document modifications must go through `Document::transact` so undo/redo and spatial indexes remain consistent
 - New dependencies require a documented purpose and an assessment of binary size and licensing
+
+## Frozen Interfaces & Formats (1.0)
+
+### Native project format (`.rcad` v11)
+
+- Container: zip archive containing `manifest.json` (UTF-8 JSON) and `geometry.bin` (postcard binary geometry).
+- Top-level `manifest.json` keys are fixed: `format_version`, `app` (`name` / `version`), `document`, `geometry` (`file` / `encoding` / `count`).
+- `document` keys are fixed: `default_layer`, `layers`, `entity_styles`, `units`, `named_views`, `layer_states`, `markups`, `text_styles`, `current_text_style`, `leader_styles`, `current_leader_style`, `table_styles`, `current_table_style`, `layouts`, `current_layout`, `sheets`, `sheet_set_title`, `xrefs`, `constraints`, `parameters`, `block_definition_attributes`, `block_ref_attributes`, `dimension_associations`, `dimension_styles`, `current_dimension_style`, `pdf_underlay_pages`, `hatch_patterns`.
+- `geometry.bin`: since v4 it is `GeometryPayload { entities: Vec<EntityData>, blocks: Vec<BlockData> }`; v1–v3 files use `Vec<EntityData>` and are migrated on load.
+- Runtime sidecar metadata (block attributes, associative dimension anchors, HATCH patterns/islands, PDF underlay pages) is persisted as UUID-keyed arrays inside `manifest.document`, without changing the existing postcard structure layout.
+- Version history:
+
+| Version | Changes |
+|---|---|
+| v1 | Initial format (layers, basic entities, `Vec<EntityData>`) |
+| v2 | Layer linetype/lineweight, `entity_styles` |
+| v3 | Text and dimension entities |
+| v4 | Layer/entity transparency, block definitions; `GeometryPayload` |
+| v5 | Units, named views, layer states, point entity |
+| v6 | Markups, text/leader/table styles, ellipse/leader/spline |
+| v7 | Layouts/viewports, sheets, xrefs, table/hatch/image entities |
+| v8 | Parameters and constraints |
+| v9 | Text style `font_family` |
+| v10 | Block attributes (ATTDEF/ATTRIB), associative dimension anchors, named dimension styles |
+| v11 | PDF underlay pages, HATCH patterns/islands; frozen for 1.0 |
+
+- Compatibility policy: the loader accepts v1–v11 and migrates step by step; saving always writes current v11; files newer than the supported version fail with `IoError::UnsupportedVersion` and ask the user to upgrade RustCAD. Future 1.x formats may only evolve via “new format version + single-step migration”. Changing field semantics or the postcard layout of `geometry.bin` requires a version bump; new geometry enum variants may only be appended at the end.
+- Frozen contract tests: `crates/cad-io/tests/format_contract.rs`, `crates/cad-io/tests/fixtures/format/v1.rcad`–`v11.rcad`, `crates/cad-io/tests/snapshots/`.
+
+### MCP tool interface (v1.0)
+
+- Transport: Streamable HTTP, MCP endpoint `/mcp`, health check `GET /health` (returns `ok`, `service`, `version`, `toolset_version`, `transport`); every request requires `Authorization: Bearer <token>`.
+- Frozen toolset (30 tools): `get_document_info`, `new_document`, `open_document`, `save_document`, `export_dxf`, `undo`, `redo`, `list_layers`, `create_layer`, `update_layer`, `delete_layer`, `list_entities`, `get_entity`, `create_line`, `create_polyline`, `create_rectangle`, `create_circle`, `create_arc`, `create_ellipse`, `create_point`, `create_text`, `create_spline`, `create_entities_batch`, `move_entities`, `copy_entities`, `rotate_entities`, `scale_entities`, `update_entity_style`, `delete_entities`, `clear_document`.
+- Input schemas use MCP `inputSchema` (JSON Schema); names and parameter definitions are frozen in `crates/cad-mcp/contracts/tools_v1.json` and enforced by `cargo test -p cad-mcp`.
+- Result convention: success returns JSON text, mutating tools include `"ok": true` plus result fields; failures are returned as MCP tool errors (`isError=true`) with a Chinese message, e.g. unknown tool is always `未知工具：<name>`.
+- Versioning policy: `TOOLSET_VERSION = 1.0` is frozen; 1.x allows only backward-compatible additions (new tools or optional fields) with contract snapshot/doc updates; incompatible changes such as renaming/removing tools or changing required arguments/result shapes require a new major toolset version and documentation.
+- Client configuration example:
+
+```json
+{
+  "mcpServers": {
+    "rustcad": {
+      "type": "http",
+      "url": "http://127.0.0.1:47921/mcp",
+      "headers": {
+        "Authorization": "Bearer <token>"
+      }
+    }
+  }
+}
+```
+
+## DXF Compatibility Matrix
+
+> Regression fixtures live in `crates/cad-io/tests/fixtures/dxf/` and are verified by `cargo test -p cad-io --test dxf_compat`. They cover R12/AC1009, R2000/AC1015, LWPOLYLINE/MTEXT, blocks/ATTDEF/ATTRIB, unsupported entities and INSERT edge cases.
+>
+> **1.0 decision**: DXF import will not add support for `HATCH`, `DIMENSION`, `ELLIPSE`, `SPLINE`, `LEADER`, `IMAGE`, etc. in 1.0; they are explicitly listed as unsupported in this matrix and reported as import warnings. Export remains an R12 subset that flattens complex entities into basic primitives. 1.x may prioritize `HATCH` / `DIMENSION` / `ELLIPSE` import and block/attribute export based on demand.
+
+### Import Support
+
+| Category | Supported | Simplified / Notes | Unsupported (skipped with warning) |
+|---|---|---|---|
+| Basic geometry | `LINE`, `CIRCLE`, `ARC`, `POINT`, 2D `POLYLINE` | `LWPOLYLINE`: vertices and closed flag preserved; bulge arcs are imported as straight segments with a warning | Mesh/polyface `POLYLINE` |
+| Text | `TEXT` (single line), `MTEXT` (plain text, `\P` newlines, `\U+XXXX` escapes) | `MTEXT` font/color/height control codes are stripped; alignment, rotation and width styling are not imported | Legacy non-ASCII encodings (GBK/ANSI_936) may garble Chinese text; save as UTF-8 or use `\U+XXXX` escapes |
+| Blocks & attributes | `BLOCK`, uniform-scale `INSERT` (with rotation and rectangular arrays), `ATTDEF`, `ATTRIB` | Arrays over 100×100 or 2000 instances are truncated with a warning; block components only support similarity transforms | Nested `INSERT` inside a block, non-uniform scale `INSERT`, missing block definitions, external reference blocks, empty-tag attribute definitions |
+| Layers & styles | Layer name, ACI color, visibility, lock, common linetype names (`CONTINUOUS` / `DASHED` / `HIDDEN` / `CENTER` / `PHANTOM` / `DOT`, etc.), lineweight (code 370) | Unknown linetypes fall back to solid/by-layer with a warning; only ACI indexed colors are supported | Transparency, 24-bit true color, custom linetype patterns, dimension/text/table style tables |
+| Dimensions / annotations / hatches | — | — | `DIMENSION`, `HATCH` (reported as warnings; recreate in RustCAD), `MLEADER`, `ACAD_TABLE`, `IMAGE` |
+| Other entities | — | — | `ELLIPSE`, `SPLINE`, `LEADER`, `3DFACE`, `SOLID`, `REGION`, etc. are counted under the "other entities" warning |
+| File format | ASCII DXF text (common R12–R2018 syntax), tolerates BOM, `\r\r\n` and lone `\r` | Single file limit: 256 MiB | Binary DXF, DWG, encrypted/compressed archives |
+
+### Export Support (R12 / AC1009 ASCII subset)
+
+| Entity | Export form | Notes |
+|---|---|---|
+| `LINE` / `CIRCLE` / `ARC` / `POLYLINE` / `POINT` / `TEXT` | Native R12 entities | `POLYLINE` uses `POLYLINE + VERTEX + SEQEND`; `TEXT` writes position/height/content only |
+| `ELLIPSE` / `SPLINE` | 96-segment / sampled `POLYLINE` | Curves are approximated |
+| `DIMENSION` / `LEADER` / `TABLE` / `HATCH` / `IMAGE` (including PDF underlays) | Expanded to `LINE` / `TEXT` | Drawing geometry is kept as primitives; associativity and semantics are not preserved; images export outlines only |
+| `BLOCK` references | Skipped | `BLOCKS` section is empty; block definitions, attributes and references are not exported |
+| Layers / styles | Layer name, ACI color, visibility (negative color index), lock flag, 4 built-in linetypes; entity color/linetype overrides | Lineweight, transparency, true color, text-style fonts and dimension styles are not exported |
 
 ## Workspace Layout
 
@@ -134,7 +213,25 @@ Before submitting changes, pass:
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `cargo test --workspace`
 
-Tests cover geometry properties, transactions/undo, native project round-trips and migrations, DXF import, tessellation/viewport culling, AI tools, MCP bridge, print preview/PDF, and system resource parsing. Large-drawing performance benchmarks live in `crates/cad-app/tests/large_drawing_perf.rs` (ignored by default; run manually in Release mode when needed).
+Tests cover geometry properties, transactions/undo, native project round-trips and migrations (v1–v11 historical fixtures), DXF import and size limits, tessellation/viewport culling, asynchronous PDF underlay rendering and error boundaries, AI tools, MCP contract snapshots, print preview/PDF, and system resource parsing. Large-drawing benchmarks live in `crates/cad-app/tests/large_drawing_perf.rs` (ignored by default; run manually in Release mode when needed):
+
+```bash
+cargo test --release -p cad-app --test large_drawing_perf -- --ignored --nocapture
+```
+
+The benchmarks include the 100k-entity pipeline, a 120k-entity feature scenario (block attributes, associative dimensions, HATCH patterns/islands, asynchronous PDF underlay rendering, save/load round-trip), and a long-running stability stress test. Release benchmark thresholds and reference results:
+
+- 120k-entity scene build < 2s, PDF underlay background render < 10s, HATCH island expansion < 5s, `.rcad` save/load < 10s
+- Long-running stress test (20 cycles of edit/undo-redo/scene/save-load): undo depth <= 200, process RSS growth < 256 MiB
+- Latest Windows Release reference: 120,201-entity scene build ~21ms, save ~113ms, load ~83ms; long-running test RSS peak ~27 MiB
+
+## Logging & Diagnostics
+
+- Logs are written to `%APPDATA%/RustCAD/logs/rustcad.log` (Linux: `~/.rustcad/logs/rustcad.log`), rotated to `rustcad.log.1` on startup when larger than 4 MiB; when running in a terminal they are also written to stderr, and `RUST_LOG` can override the log level.
+- A panic hook records app version, OS, thread, location, panic payload and backtrace into the log file.
+- The bottom of the Settings window provides an "Open Log Folder" button for diagnostics.
+- PDF underlays render for the first time on a background thread; the Properties panel shows "rendering in background / render failed" status and the canvas refreshes automatically when ready. Limits: PDF files up to 256 MiB, raster images up to 16384×16384 with a 256 MiB decode budget; `.rcad` archive manifest/geometry entries have decompression limits; DXF import is limited to 256 MiB.
+- Failures when opening/saving/autosaving, importing DXF, decoding PDF underlays/images, etc. are reported via status bar/toast and written to the log.
 
 ## Packaging & Release
 
@@ -144,7 +241,7 @@ Tests cover geometry properties, transactions/undo, native project round-trips a
 ## Development Conventions
 
 - Keep geometry, document, and IO logic in `cad-core` / `cad-io`; the GUI and MCP reuse the same transaction APIs
-- Long-running work (file import, network requests, print preparation) must not block the GUI main thread
+- Long-running work (file import, network requests, PDF underlay rendering, print preview, PDF export, autosave, etc.) must not block the GUI main thread; these now run on background threads (manual save and MCP-confirmed save remain synchronous for reliable results)
 - Keep formatting, clippy, and workspace tests green before committing
 
 ## Third-Party Assets
