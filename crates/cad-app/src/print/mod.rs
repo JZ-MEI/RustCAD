@@ -586,10 +586,35 @@ fn encode_rgba_to_pdf_image(pixels: &[u8], width: u32, height: u32) -> Option<Pd
     })
 }
 
+/// 单张光栅图像解码上限（防止超大图片/解压炸弹耗尽内存）。
+const MAX_IMAGE_DIMENSION: u32 = 16_384;
+const MAX_IMAGE_ALLOC_BYTES: u64 = 256 * 1024 * 1024;
+
+fn decode_rgba_limited(path: &str) -> Result<image::RgbaImage, String> {
+    let mut reader = image::ImageReader::open(path)
+        .map_err(|error| format!("打开图像失败：{error}"))?
+        .with_guessed_format()
+        .map_err(|error| format!("识别图像格式失败：{error}"))?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
+    limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
+    limits.max_alloc = Some(MAX_IMAGE_ALLOC_BYTES);
+    reader.limits(limits);
+    let decoded = reader
+        .decode()
+        .map_err(|error| format!("图像解码失败或超出大小限制：{error}"))?;
+    Ok(decoded.to_rgba8())
+}
+
 /// 读取并编码为 PDF 内嵌 JPEG（透明区域合成到白色背景）。
 fn encode_pdf_image(path: &str) -> Option<PdfImage> {
-    let decoded = image::ImageReader::open(path).ok()?.decode().ok()?;
-    let rgba = decoded.to_rgba8();
+    let rgba = match decode_rgba_limited(path) {
+        Ok(rgba) => rgba,
+        Err(error) => {
+            tracing::warn!(path, %error, "failed to decode image for PDF embedding");
+            return None;
+        }
+    };
     let (width, height) = rgba.dimensions();
     if width == 0 || height == 0 {
         return None;
@@ -780,6 +805,9 @@ fn emit_geometries(
                 } else {
                     (image.path.clone(), encode_pdf_image(&image.path))
                 };
+                if pdf_image.is_none() {
+                    tracing::warn!(path = %image.path, page = image.pdf_page_index(), "failed to rasterize image/PDF underlay for PDF output");
+                }
                 let name = pdf_image.map(|pdf_image| images.insert(&key, pdf_image));
                 if let Some(name) = name {
                     let corners = image.corners();
@@ -954,6 +982,18 @@ pub(crate) struct PreviewCache {
     pub texts: Vec<PreviewText>,
 }
 
+/// 后台线程计算出的预览位图数据（尚未上传为 egui 纹理，可安全跨线程传递）。
+pub(crate) struct PreviewRaw {
+    pub key: PreviewKey,
+    pub width: usize,
+    pub height: usize,
+    pub pixels: Vec<u8>,
+    pub fitted: bool,
+    pub geometry_count: usize,
+    pub page: (f64, f64),
+    pub texts: Vec<PreviewText>,
+}
+
 /// 在 RGBA 像素缓冲上绘制一条 1px 直线（Bresenham，坐标已映射到纹理像素）。
 fn raster_line(pixels: &mut [u8], width: usize, height: usize, x0: f64, y0: f64, x1: f64, y1: f64) {
     if width == 0
@@ -1098,8 +1138,7 @@ fn load_preview_raster(image: &cad_core::Image) -> Option<cad_render::ImageRaste
     if image.is_pdf_underlay() {
         cad_render::render_pdf_page(&image.path, image.pdf_page_index(), 1000)
     } else {
-        let decoded = image::ImageReader::open(&image.path).ok()?.decode().ok()?;
-        let rgba = decoded.to_rgba8();
+        let rgba = decode_rgba_limited(&image.path).ok()?;
         let (width, height) = rgba.dimensions();
         if width == 0 || height == 0 {
             return None;
@@ -1114,12 +1153,7 @@ fn load_preview_raster(image: &cad_core::Image) -> Option<cad_render::ImageRaste
 
 /// 构建打印预览缓存：把当前文档按页面设置一次性栅格化到纹理（长边约 1200px），
 /// 之后预览窗口每帧只绘制一张纹理和少量可见文字。大图纸下也不会逐帧重复离散与分配。
-pub(crate) fn build_preview_cache(
-    ctx: &eframe::egui::Context,
-    doc: &Document,
-    setup: &PrintSetup,
-    key: PreviewKey,
-) -> PreviewCache {
+pub(crate) fn compute_preview(doc: &Document, setup: &PrintSetup, key: PreviewKey) -> PreviewRaw {
     let geometries = collect_geometries(doc);
     let geometry_count = geometries.len();
     let page = setup.page_size();
@@ -1192,19 +1226,34 @@ pub(crate) fn build_preview_cache(
             }
         }
     }
-    let image = eframe::egui::ColorImage::from_rgba_unmultiplied([width, height], &pixels);
+    PreviewRaw {
+        key,
+        width,
+        height,
+        pixels,
+        fitted: fit_opt.is_some(),
+        geometry_count,
+        page,
+        texts,
+    }
+}
+
+/// 在主线程把后台计算好的预览位图上传为 egui 纹理。
+pub(crate) fn upload_preview_cache(ctx: &eframe::egui::Context, raw: PreviewRaw) -> PreviewCache {
+    let image =
+        eframe::egui::ColorImage::from_rgba_unmultiplied([raw.width, raw.height], &raw.pixels);
     let texture = ctx.load_texture(
         "rustcad_print_preview",
         image,
         eframe::egui::TextureOptions::LINEAR,
     );
     PreviewCache {
-        key,
+        key: raw.key,
         texture,
-        fitted: fit_opt.is_some(),
-        geometry_count,
-        page,
-        texts,
+        fitted: raw.fitted,
+        geometry_count: raw.geometry_count,
+        page: raw.page,
+        texts: raw.texts,
     }
 }
 
@@ -1215,6 +1264,71 @@ pub(crate) fn write_pdf_file(
 ) -> Result<(), String> {
     let bytes = build_pdf(doc, setup);
     std::fs::write(path, bytes).map_err(|error| format!("写入 PDF 失败: {error}"))
+}
+
+/// 后台导出入口：从 `ProjectData` 快照重建文档并输出单页或多页布局 PDF。
+pub(crate) fn write_pdf_snapshot(
+    project: cad_core::ProjectData,
+    setup: PrintSetup,
+    path: &Path,
+    layouts: bool,
+) -> Result<(), String> {
+    let doc =
+        Document::from_project(project).map_err(|error| format!("重建文档快照失败: {error}"))?;
+    if layouts {
+        write_layouts_pdf_file(&doc, path)
+    } else {
+        write_pdf_file(&doc, &setup, path)
+    }
+}
+
+/// 批量发布 PDF 的结果。
+#[derive(Debug, Default)]
+pub(crate) struct BatchPublishReport {
+    pub success: usize,
+    pub failures: Vec<String>,
+}
+
+/// 批量发布 PDF（后台线程调用）：逐个读取 .rcad/.dxf 并输出单页模型空间 PDF。
+pub(crate) fn publish_pdfs_batch(
+    paths: &[String],
+    dir: &Path,
+    setup: &PrintSetup,
+) -> BatchPublishReport {
+    let mut report = BatchPublishReport::default();
+    for path_string in paths {
+        let path = Path::new(path_string);
+        let ext = path
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let document = if ext == "dxf" {
+            cad_io::import_dxf_file(path)
+                .map(|import| import.document)
+                .map_err(|error| error.to_string())
+        } else {
+            cad_io::load_from_file(path).map_err(|error| error.to_string())
+        };
+        let document = match document {
+            Ok(doc) => doc,
+            Err(error) => {
+                report.failures.push(format!("{}: {error}", path.display()));
+                continue;
+            }
+        };
+        let bytes = build_pdf(&document, setup);
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or("drawing");
+        let out_path = dir.join(format!("{stem}.pdf"));
+        match std::fs::write(&out_path, bytes) {
+            Ok(()) => report.success += 1,
+            Err(error) => report.failures.push(format!("{}: {error}", path.display())),
+        }
+    }
+    report
 }
 
 /// 预览用：映射函数（与 PDF 页坐标一致，界面绘制时再翻转 y）。
@@ -1415,6 +1529,126 @@ mod tests {
     }
 
     #[test]
+    fn pdf_snapshot_export_and_batch_publish_partial_failures() {
+        let dir = std::env::temp_dir().join(format!(
+            "rustcad-batch-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let out_dir = dir.join("out");
+        std::fs::create_dir_all(&out_dir).unwrap();
+        let mut doc = Document::new();
+        doc.transact(|tx| {
+            tx.add_entity(
+                Geometry::Line(cad_core::Segment::new(pt(0.0, 0.0), pt(50.0, 20.0))),
+                tx.default_layer(),
+            )
+        })
+        .unwrap();
+        let good = dir.join("good.rcad");
+        cad_io::save_to_file(&doc, &good).unwrap();
+        let bad = dir.join("bad.rcad");
+        std::fs::write(&bad, b"not a zip archive").unwrap();
+
+        let direct = dir.join("snapshot.pdf");
+        write_pdf_snapshot(doc.to_project(), PrintSetup::default(), &direct, false).unwrap();
+        let bytes = std::fs::read(&direct).unwrap();
+        assert!(bytes.starts_with(b"%PDF-1.4"));
+
+        let paths = vec![
+            good.to_string_lossy().to_string(),
+            bad.to_string_lossy().to_string(),
+            dir.join("missing.rcad").to_string_lossy().to_string(),
+        ];
+        let report = publish_pdfs_batch(&paths, &out_dir, &PrintSetup::default());
+        assert_eq!(report.success, 1);
+        assert_eq!(report.failures.len(), 2);
+        assert!(report.failures[0].contains("bad.rcad"));
+        assert!(out_dir.join("good.pdf").is_file());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn image_decode_limits_reject_oversized_dimensions() {
+        let dir = std::env::temp_dir().join(format!(
+            "rustcad-img-limit-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("wide.png");
+        let img = image::RgbImage::from_pixel(17_000, 1, image::Rgb([255, 0, 0]));
+        img.save(&path).unwrap();
+        let error = decode_rgba_limited(&path.to_string_lossy()).unwrap_err();
+        assert!(error.contains("超出大小限制"), "{error}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn compute_preview_produces_bitmap_and_texts() {
+        let mut doc = Document::new();
+        doc.transact(|tx| {
+            tx.add_entity(
+                Geometry::Text(Text::new(pt(10.0, 10.0), 5.0, "预览")),
+                tx.default_layer(),
+            )
+        })
+        .unwrap();
+        let setup = PrintSetup::default();
+        let key = PreviewKey::new(1, doc.revision().value(), &setup, None);
+        let raw = compute_preview(&doc, &setup, key);
+        assert!(raw.width > 0 && raw.height > 0);
+        assert!(raw.fitted);
+        assert_eq!(raw.geometry_count, 1);
+        assert!(raw.texts.iter().any(|text| text.content == "预览"));
+        assert!(raw.pixels.len() == raw.width * raw.height * 4);
+    }
+
+    #[test]
+    fn write_pdf_snapshot_supports_multiple_layouts() {
+        let mut doc = Document::new();
+        doc.transact(|tx| {
+            tx.add_entity(
+                Geometry::Line(cad_core::Segment::new(pt(0.0, 0.0), pt(10.0, 10.0))),
+                tx.default_layer(),
+            )?;
+            tx.save_layout(cad_core::Layout {
+                name: "A4".to_string(),
+                paper_width: 297.0,
+                paper_height: 210.0,
+                viewports: vec![cad_core::Viewport {
+                    center: pt(148.5, 105.0),
+                    width: 200.0,
+                    height: 120.0,
+                    model_center: pt(5.0, 5.0),
+                    scale: 1.0,
+                }],
+            })
+        })
+        .unwrap();
+        let dir = std::env::temp_dir().join(format!(
+            "rustcad-snapshot-pdf-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("layouts.pdf");
+        write_pdf_snapshot(doc.to_project(), PrintSetup::default(), &path, true).unwrap();
+        let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap()).to_string();
+        assert!(text.contains("/Count 1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn pdf_exports_all_layouts_as_multipage() {
         let mut doc = Document::new();
         doc.transact(|tx| {
@@ -1543,6 +1777,61 @@ mod tests {
         assert!(text.contains("/Filter /DCTDecode"));
         assert!(text.contains("/Width 4 /Height 3"));
         assert!(text.contains("/Im0 Do"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_image_and_bad_pdf_underlay_do_not_panic() {
+        let dir = std::env::temp_dir().join(format!(
+            "rustcad-print-missing-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let bad_pdf = dir.join("bad.pdf");
+        std::fs::write(&bad_pdf, b"not a pdf").unwrap();
+        let mut doc = Document::new();
+        doc.transact(|tx| {
+            let layer = tx.default_layer();
+            tx.add_entity(
+                Geometry::Image(cad_core::Image {
+                    path: dir.join("missing.png").to_string_lossy().to_string(),
+                    insertion: pt(0.0, 0.0),
+                    width: 10.0,
+                    height: 10.0,
+                    rotation: 0.0,
+                    opacity: 1.0,
+                    pdf_page: None,
+                }),
+                layer,
+            )?;
+            tx.add_entity(
+                Geometry::Image(cad_core::Image {
+                    path: bad_pdf.to_string_lossy().to_string(),
+                    insertion: pt(20.0, 0.0),
+                    width: 10.0,
+                    height: 10.0,
+                    rotation: 0.0,
+                    opacity: 1.0,
+                    pdf_page: Some(0),
+                }),
+                layer,
+            )
+        })
+        .unwrap();
+        let bytes = build_pdf(&doc, &PrintSetup::default());
+        let text = String::from_utf8_lossy(&bytes);
+        assert!(text.starts_with("%PDF-1.4"));
+        assert!(!text.contains("/Subtype /Image"));
+        // 预览底图加载失败也不应 panic
+        for geometry in collect_geometries(&doc) {
+            if let Geometry::Image(image) = geometry {
+                assert!(load_preview_raster(&image).is_none());
+            }
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

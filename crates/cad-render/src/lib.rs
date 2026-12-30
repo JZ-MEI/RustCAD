@@ -13,6 +13,9 @@ pub mod tessellate;
 
 pub use camera::Camera2d;
 pub use line_renderer::{CadPaintCallback, LineRenderer, lineweight_to_logical_px};
-pub use pdf_underlay::{PdfPageInfo, pdf_page_info, render_pdf_page};
-pub use scene::{ImageRaster, SceneEntity, SceneImage, SceneSnapshot, SceneText};
+pub use pdf_underlay::{MAX_PDF_BYTES, PdfPageInfo, pdf_page_info, render_pdf_page};
+pub use scene::{
+    ImageRaster, SceneEntity, SceneImage, SceneSnapshot, SceneText, pdf_underlay_failed,
+    pdf_underlay_pending, pdf_underlay_work_pending, take_pdf_underlay_updates,
+};
 pub use tessellate::{arc_segment_count, tessellate_geometry};

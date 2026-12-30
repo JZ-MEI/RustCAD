@@ -16,6 +16,7 @@ mod app_icon;
 mod field;
 mod icons;
 mod image_export;
+mod logging;
 mod mcp;
 mod print;
 mod settings;
@@ -44,7 +45,6 @@ use std::f64::consts::TAU;
 use std::path::{Path, PathBuf};
 use std::sync::Arc as SharedArc;
 use tabs::DocumentTab;
-use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
 
 /// 点选容差（逻辑像素）。
@@ -58,16 +58,17 @@ const SNAP_COLOR: Color32 = Color32::from_rgb(240, 200, 90);
 const CROSSING_COLOR: Color32 = Color32::from_rgb(110, 190, 140);
 
 fn main() -> eframe::Result<()> {
-    tracing_subscriber::fmt()
-        .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| {
-            // 默认屏蔽 wgpu Vulkan 驱动 / fontdb 扫描系统字体时的第三方噪声日志；
-            // 如需排查图形或字体问题，可用 RUST_LOG=wgpu_hal=warn,fontdb=warn 覆盖。
-            EnvFilter::new(
-                "warn,cad_app=info,cad_io=info,cad_render=info,cad_core=info,\
-wgpu_hal=error,wgpu_core=error,fontdb=error",
-            )
-        }))
-        .init();
+    let log_path = logging::init();
+    logging::install_panic_hook(log_path.clone());
+    if let Some(path) = &log_path {
+        tracing::info!(
+            version = env!("CARGO_PKG_VERSION"),
+            os = std::env::consts::OS,
+            arch = std::env::consts::ARCH,
+            log = %path.display(),
+            "RustCAD starting"
+        );
+    }
 
     let options = eframe::NativeOptions {
         renderer: eframe::Renderer::Wgpu,
@@ -352,6 +353,38 @@ struct PendingDxfImport {
     bridge_reply: Option<std::sync::mpsc::SyncSender<Result<Value, String>>>,
 }
 
+/// 后台打印预览计算任务。
+struct PreviewJob {
+    key: print::PreviewKey,
+    rx: std::sync::mpsc::Receiver<Result<print::PreviewRaw, String>>,
+}
+
+/// 后台单页/多页 PDF 导出任务。
+struct PdfExportJob {
+    rx: std::sync::mpsc::Receiver<Result<String, String>>,
+}
+
+/// 批量发布结果（后台线程返回）。
+struct BatchPublishOutcome {
+    success: usize,
+    failures: Vec<String>,
+    dir: PathBuf,
+}
+
+/// 后台批量发布 PDF 任务。
+struct BatchPublishJob {
+    rx: std::sync::mpsc::Receiver<Result<BatchPublishOutcome, String>>,
+}
+
+/// 后台自动保存任务（恢复副本或覆盖源文件）。
+struct AutosaveJob {
+    doc_generation: u64,
+    revision: Revision,
+    path: PathBuf,
+    recovery: bool,
+    rx: std::sync::mpsc::Receiver<Result<(), String>>,
+}
+
 struct CadApp {
     doc: Document,
     camera: Camera2d,
@@ -426,6 +459,12 @@ struct CadApp {
     print_preview: bool,
     print_setup: print::PrintSetup,
     print_preview_cache: Option<print::PreviewCache>,
+    preview_job: Option<PreviewJob>,
+    preview_error: Option<(print::PreviewKey, String)>,
+    pdf_export_job: Option<PdfExportJob>,
+    batch_publish_job: Option<BatchPublishJob>,
+    batch_publish_result: Option<ui::BatchPublishResultDialog>,
+    autosave_job: Option<AutosaveJob>,
     options_dialog: bool,
     settings_page: usize,
     units_dialog: bool,
@@ -610,6 +649,12 @@ impl CadApp {
                 margin_mm: startup_settings.print_margin_mm,
             },
             print_preview_cache: None,
+            preview_job: None,
+            preview_error: None,
+            pdf_export_job: None,
+            batch_publish_job: None,
+            batch_publish_result: None,
+            autosave_job: None,
             options_dialog: false,
             settings_page: 0,
             units_dialog: false,
@@ -1172,8 +1217,346 @@ impl CadApp {
         files
     }
 
+    fn current_preview_key(&self) -> print::PreviewKey {
+        print::PreviewKey::new(
+            self.doc_generation,
+            self.doc.revision().value(),
+            &self.print_setup,
+            self.current_path.as_deref(),
+        )
+    }
+
+    fn spawn_preview_job(&mut self, ctx: &egui::Context, key: print::PreviewKey) {
+        if self.preview_job.as_ref().is_some_and(|job| job.key == key) {
+            return;
+        }
+        let project = self.doc.to_project();
+        let setup = self.print_setup;
+        let worker_key = key.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let repaint_ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("print-preview".to_string())
+            .spawn(move || {
+                let result = Document::from_project(project)
+                    .map_err(|error| format!("重建文档快照失败: {error}"))
+                    .map(|doc| print::compute_preview(&doc, &setup, worker_key));
+                let _ = tx.send(result);
+                repaint_ctx.request_repaint();
+            });
+        match spawned {
+            Ok(_) => {
+                self.preview_job = Some(PreviewJob { key, rx });
+                self.preview_error = None;
+                ctx.request_repaint_after(std::time::Duration::from_millis(80));
+            }
+            Err(error) => {
+                let message = format!("无法启动打印预览线程: {error}");
+                tracing::warn!(%error, "failed to spawn print preview thread");
+                self.status = message.clone();
+                self.preview_error = Some((key, message));
+            }
+        }
+    }
+
+    fn poll_preview_job(&mut self, ctx: &egui::Context) {
+        let Some(job) = self.preview_job.as_ref() else {
+            return;
+        };
+        match job.rx.try_recv() {
+            Ok(result) => {
+                let Some(job) = self.preview_job.take() else {
+                    return;
+                };
+                if !self.print_preview || self.current_preview_key() != job.key {
+                    return;
+                }
+                match result {
+                    Ok(raw) => {
+                        self.print_preview_cache = Some(print::upload_preview_cache(ctx, raw));
+                        self.preview_error = None;
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "failed to build print preview");
+                        self.status = format!("生成打印预览失败: {error}");
+                        self.preview_error = Some((job.key, error));
+                    }
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(80));
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                let Some(job) = self.preview_job.take() else {
+                    return;
+                };
+                let error = "打印预览后台线程异常退出".to_string();
+                tracing::warn!("print preview worker thread exited unexpectedly");
+                self.status = error.clone();
+                self.preview_error = Some((job.key, error));
+            }
+        }
+    }
+
+    /// 提交后台 PDF 导出任务；返回是否成功提交。
+    fn spawn_pdf_export(
+        &mut self,
+        ctx: &egui::Context,
+        description: &str,
+        success_message: String,
+        path: PathBuf,
+        layouts: bool,
+    ) -> bool {
+        if self.pdf_export_job.is_some() || self.batch_publish_job.is_some() {
+            self.toast_message(ctx, "正在导出 PDF，请稍候…");
+            return false;
+        }
+        let project = self.doc.to_project();
+        let setup = self.print_setup;
+        let worker_path = path.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let repaint_ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("pdf-export".to_string())
+            .spawn(move || {
+                let result = print::write_pdf_snapshot(project, setup, &worker_path, layouts)
+                    .map(|()| success_message);
+                let _ = tx.send(result);
+                repaint_ctx.request_repaint();
+            });
+        match spawned {
+            Ok(_) => {
+                self.pdf_export_job = Some(PdfExportJob { rx });
+                self.status = format!("正在{description}…");
+                ctx.request_repaint_after(std::time::Duration::from_millis(80));
+                true
+            }
+            Err(error) => {
+                let message = format!("无法启动 PDF 导出线程: {error}");
+                tracing::warn!(%error, "failed to spawn PDF export thread");
+                self.status = message.clone();
+                self.toast_message(ctx, message);
+                false
+            }
+        }
+    }
+
+    fn poll_pdf_jobs(&mut self, ctx: &egui::Context) {
+        if let Some(job) = self.pdf_export_job.as_ref() {
+            match job.rx.try_recv() {
+                Ok(Ok(message)) => {
+                    self.pdf_export_job = None;
+                    tracing::info!(%message, "pdf export finished");
+                    self.status = message.clone();
+                    self.toast_message(ctx, message);
+                }
+                Ok(Err(error)) => {
+                    self.pdf_export_job = None;
+                    tracing::warn!(%error, "pdf export failed");
+                    self.status = error.clone();
+                    self.toast_message(ctx, format!("PDF 导出失败：{error}"));
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(80));
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.pdf_export_job = None;
+                    let error = "PDF 导出后台线程异常退出".to_string();
+                    tracing::warn!("pdf export worker thread exited unexpectedly");
+                    self.status = error.clone();
+                    self.toast_message(ctx, format!("PDF 导出失败：{error}"));
+                }
+            }
+        }
+        if let Some(job) = self.batch_publish_job.as_ref() {
+            match job.rx.try_recv() {
+                Ok(Ok(outcome)) => {
+                    self.batch_publish_job = None;
+                    let BatchPublishOutcome {
+                        success,
+                        failures,
+                        dir,
+                    } = outcome;
+                    let message = if failures.is_empty() {
+                        format!("批量发布完成：{success} 个 PDF → {}", dir.display())
+                    } else {
+                        format!(
+                            "批量发布完成：成功 {success}，失败 {}（{}）",
+                            failures.len(),
+                            failures[0]
+                        )
+                    };
+                    self.status = message.clone();
+                    if failures.is_empty() {
+                        tracing::info!(success, "batch PDF publish finished");
+                    } else {
+                        tracing::warn!(
+                            success,
+                            failed = failures.len(),
+                            "batch PDF publish finished with failures"
+                        );
+                    }
+                    self.toast_message(ctx, message);
+                    if !failures.is_empty() {
+                        self.batch_publish_result = Some(ui::BatchPublishResultDialog {
+                            output_dir: dir.display().to_string(),
+                            success,
+                            failures,
+                        });
+                    }
+                }
+                Ok(Err(error)) => {
+                    self.batch_publish_job = None;
+                    tracing::warn!(%error, "batch PDF publish failed");
+                    self.status = format!("批量发布失败: {error}");
+                    self.toast_message(ctx, format!("批量发布失败：{error}"));
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {
+                    ctx.request_repaint_after(std::time::Duration::from_millis(80));
+                }
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                    self.batch_publish_job = None;
+                    let error = "批量发布 PDF 后台线程异常退出".to_string();
+                    tracing::warn!("batch PDF publish thread exited unexpectedly");
+                    self.status = error.clone();
+                    self.toast_message(ctx, format!("批量发布失败：{error}"));
+                }
+            }
+        }
+    }
+
+    fn spawn_autosave_job(&mut self, ctx: &egui::Context, path: PathBuf, recovery: bool) {
+        if self.autosave_job.is_some() {
+            return;
+        }
+        let project = self.doc.to_project();
+        let revision = self.doc.revision();
+        let doc_generation = self.doc_generation;
+        let backup = settings::backup_on_save() && !recovery;
+        let worker_path = path.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let repaint_ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("autosave".to_string())
+            .spawn(move || {
+                let result: Result<(), String> = {
+                    if backup && worker_path.exists() {
+                        let mut backup_path = worker_path.as_os_str().to_os_string();
+                        backup_path.push(".bak");
+                        if let Err(error) = std::fs::copy(&worker_path, PathBuf::from(backup_path))
+                        {
+                            tracing::warn!(%error, "autosave backup copy failed");
+                        }
+                    }
+                    cad_io::save_project_to_file(&project, &worker_path)
+                        .map_err(|error| error.to_string())
+                };
+                let _ = tx.send(result);
+                repaint_ctx.request_repaint();
+            });
+        match spawned {
+            Ok(_) => {
+                if recovery {
+                    let name = path
+                        .file_name()
+                        .and_then(|name| name.to_str())
+                        .unwrap_or("autosave.rcad");
+                    self.status = format!("正在自动保存恢复副本：{name}");
+                } else {
+                    self.status = format!("正在自动保存 {}", path.display());
+                }
+                self.autosave_job = Some(AutosaveJob {
+                    doc_generation,
+                    revision,
+                    path,
+                    recovery,
+                    rx,
+                });
+                ctx.request_repaint_after(std::time::Duration::from_millis(120));
+            }
+            Err(error) => {
+                let message = format!("无法启动自动保存线程: {error}");
+                tracing::warn!(%error, "failed to spawn autosave thread");
+                self.status = message.clone();
+                self.toast_message(ctx, message);
+            }
+        }
+    }
+
+    fn poll_autosave_job(&mut self, ctx: &egui::Context) {
+        let Some(job) = self.autosave_job.as_ref() else {
+            return;
+        };
+        match job.rx.try_recv() {
+            Ok(result) => {
+                let Some(job) = self.autosave_job.take() else {
+                    return;
+                };
+                let same_generation = job.doc_generation == self.doc_generation;
+                match result {
+                    Ok(()) => {
+                        if !same_generation {
+                            tracing::info!(
+                                path = %job.path.display(),
+                                "background autosave finished for an inactive document"
+                            );
+                            return;
+                        }
+                        if job.recovery {
+                            // 自动保存期间用户又手动保存过：文档已干净，恢复副本无需保留
+                            if self.current_path.is_some() && !self.is_dirty() {
+                                let _ = std::fs::remove_file(&job.path);
+                                return;
+                            }
+                            let old = self.last_autosave_file.replace(job.path.clone());
+                            if let Some(old_path) = old {
+                                if old_path != job.path {
+                                    let _ = std::fs::remove_file(old_path);
+                                }
+                            }
+                            self.last_autosave_revision = Some(job.revision);
+                            let name = job
+                                .path
+                                .file_name()
+                                .and_then(|name| name.to_str())
+                                .unwrap_or("autosave.rcad");
+                            self.status = format!("已自动保存恢复副本：{name}");
+                            tracing::info!(path = %job.path.display(), "autosave written");
+                        } else {
+                            if job.revision.value() >= self.saved_revision.value() {
+                                self.saved_revision = job.revision;
+                            }
+                            if self.doc.revision() == job.revision {
+                                self.force_unsaved = false;
+                            }
+                            self.last_autosave_revision = Some(job.revision);
+                            self.last_autosave_time = ctx.input(|input| input.time);
+                            self.status = format!("已自动保存 {}", job.path.display());
+                            tracing::info!(path = %job.path.display(), "autosave written");
+                        }
+                    }
+                    Err(error) => {
+                        self.status = format!("自动保存失败: {error}");
+                        tracing::warn!(%error, "autosave failed");
+                        self.toast_message(ctx, format!("自动保存失败：{error}；详见日志目录"));
+                    }
+                }
+            }
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(std::time::Duration::from_millis(120));
+            }
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.autosave_job = None;
+                let error = "自动保存后台线程异常退出".to_string();
+                tracing::warn!("autosave worker thread exited unexpectedly");
+                self.status = format!("自动保存失败: {error}");
+                self.toast_message(ctx, format!("自动保存失败：{error}；详见日志目录"));
+            }
+        }
+    }
+
     fn handle_autosave(&mut self, ctx: &egui::Context) {
-        if !settings::autosave_enabled() {
+        if !settings::autosave_enabled() || self.autosave_job.is_some() {
             return;
         }
         let now = ctx.input(|i| i.time);
@@ -1194,9 +1577,7 @@ impl CadApp {
         }
         if settings::autosave_mode() == settings::AutoSaveMode::OverwriteSource {
             if let Some(path) = self.current_path.clone() {
-                if self.save_to_path(&path) {
-                    self.status = format!("已自动保存 {}", path.display());
-                }
+                self.spawn_autosave_job(ctx, path, false);
                 return;
             }
         }
@@ -1205,30 +1586,14 @@ impl CadApp {
             if let Err(error) = std::fs::create_dir_all(parent) {
                 self.status = format!("自动保存失败: 无法创建目录（{error}）");
                 tracing::warn!(%error, "autosave directory creation failed");
+                self.toast_message(
+                    ctx,
+                    format!("自动保存失败：无法创建目录（{error}）；详见日志目录"),
+                );
                 return;
             }
         }
-        match save_to_file(&self.doc, &path) {
-            Ok(()) => {
-                let old = self.last_autosave_file.replace(path.clone());
-                if let Some(old_path) = old {
-                    if old_path != path {
-                        let _ = std::fs::remove_file(old_path);
-                    }
-                }
-                self.last_autosave_revision = Some(self.doc.revision());
-                let name = path
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("autosave.rcad");
-                self.status = format!("已自动保存恢复副本：{name}");
-                tracing::info!(path = %path.display(), "autosave written");
-            }
-            Err(error) => {
-                self.status = format!("自动保存失败: {error}");
-                tracing::warn!(%error, "autosave failed");
-            }
-        }
+        self.spawn_autosave_job(ctx, path, true);
     }
 
     fn reload(&mut self) {
@@ -3033,42 +3398,42 @@ impl CadApp {
             self.toast_message(ctx, "没有可发布的图纸");
             return;
         }
+        if self.batch_publish_job.is_some() || self.pdf_export_job.is_some() {
+            self.toast_message(ctx, "正在导出 PDF，请稍候…");
+            return;
+        }
         let Some(dir) = rfd::FileDialog::new().pick_folder() else {
             return;
         };
-        let mut success = 0usize;
-        let mut failed: Vec<String> = Vec::new();
-        for path_string in paths {
-            let path = Path::new(path_string);
-            let document = match Self::load_external_document(path) {
-                Ok(doc) => doc,
-                Err(error) => {
-                    failed.push(format!("{}: {error}", path.display()));
-                    continue;
-                }
-            };
-            let bytes = crate::print::build_pdf(&document, &self.print_setup);
-            let stem = path
-                .file_stem()
-                .and_then(|stem| stem.to_str())
-                .unwrap_or("drawing");
-            let out_path = dir.join(format!("{stem}.pdf"));
-            match std::fs::write(&out_path, bytes) {
-                Ok(()) => success += 1,
-                Err(error) => failed.push(format!("{}: {error}", path.display())),
+        let paths_vec = paths.to_vec();
+        let setup = self.print_setup;
+        let worker_dir = dir.clone();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let repaint_ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("batch-publish".to_string())
+            .spawn(move || {
+                let report = print::publish_pdfs_batch(&paths_vec, &worker_dir, &setup);
+                let _ = tx.send(Ok(BatchPublishOutcome {
+                    success: report.success,
+                    failures: report.failures,
+                    dir: worker_dir,
+                }));
+                repaint_ctx.request_repaint();
+            });
+        match spawned {
+            Ok(_) => {
+                self.batch_publish_job = Some(BatchPublishJob { rx });
+                self.status = format!("正在批量发布 {} 个 PDF…", paths.len());
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+            Err(error) => {
+                let message = format!("无法启动批量发布线程: {error}");
+                tracing::warn!(%error, "failed to spawn batch publish thread");
+                self.status = message.clone();
+                self.toast_message(ctx, message);
             }
         }
-        let message = if failed.is_empty() {
-            format!("批量发布完成：{success} 个 PDF → {}", dir.display())
-        } else {
-            format!(
-                "批量发布完成：成功 {success}，失败 {}（{}）",
-                failed.len(),
-                failed[0]
-            )
-        };
-        self.status = message.clone();
-        self.toast_message(ctx, message);
     }
 
     fn finish_spline(&mut self, points: Vec<Point2>, closed: bool) {
@@ -6660,8 +7025,18 @@ impl eframe::App for CadApp {
         self.ensure_current_layer();
         self.poll_agent(ctx);
         self.poll_dxf_import(ctx);
+        if cad_render::take_pdf_underlay_updates() > 0 {
+            // PDF 底图后台渲染完成（或失败）：下次 sync_scene 重建场景并拾取缓存纹理
+            self.scene_revision = None;
+        }
+        if cad_render::pdf_underlay_work_pending() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
         self.poll_mcp_service(ctx);
         self.poll_mcp_bridge(ctx);
+        self.poll_preview_job(ctx);
+        self.poll_pdf_jobs(ctx);
+        self.poll_autosave_job(ctx);
         self.handle_autosave(ctx);
         if ctx.input(|i| i.viewport().close_requested())
             && !self.allow_close

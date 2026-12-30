@@ -496,6 +496,10 @@ impl Default for AppSettings {
     }
 }
 
+pub(crate) fn config_dir() -> Option<PathBuf> {
+    config_path().and_then(|path| path.parent().map(Path::to_path_buf))
+}
+
 fn config_path() -> Option<PathBuf> {
     if let Ok(appdata) = std::env::var("APPDATA") {
         if !appdata.is_empty() {

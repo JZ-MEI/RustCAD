@@ -1,7 +1,7 @@
 //! 渲染用场景快照：从 [`Document`] 提取可见图层的实体几何与解析后的有效样式（f64，与文档解耦）。
 
 use cad_core::{Aabb, Color, Document, Geometry, Point2, ResolvedStyle, Revision};
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -116,21 +116,55 @@ fn raster_cache() -> &'static RasterCacheCell {
     CACHE.get_or_init(|| Mutex::new(RasterCache::new()))
 }
 
+/// 单张光栅图像允许的最大宽/高（像素）与解码内存预算，避免超大图/解压炸弹耗尽内存。
+const MAX_IMAGE_DIMENSION: u32 = 16_384;
+const MAX_IMAGE_ALLOC_BYTES: u64 = 256 * 1024 * 1024;
+
+fn image_limits() -> image::Limits {
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_DIMENSION);
+    limits.max_image_height = Some(MAX_IMAGE_DIMENSION);
+    limits.max_alloc = Some(MAX_IMAGE_ALLOC_BYTES);
+    limits
+}
+
 fn load_raster(path: &str) -> Option<Arc<ImageRaster>> {
     let file_path = PathBuf::from(path);
-    let modified = std::fs::metadata(&file_path).ok()?.modified().ok()?;
+    let metadata = match std::fs::metadata(&file_path) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            tracing::warn!(path, %error, "image reference file is missing or unreadable");
+            return None;
+        }
+    };
+    let modified = metadata.modified().ok()?;
     if let Some((stamp, raster)) = raster_cache().lock().ok()?.entries.get(path) {
         if *stamp == modified {
             return Some(raster.clone());
         }
     }
-    let reader = image::ImageReader::open(&file_path)
-        .ok()?
-        .with_guessed_format()
-        .ok()?;
-    let decoded = reader.decode().ok()?;
+    let mut reader = match image::ImageReader::open(&file_path)
+        .and_then(|reader| reader.with_guessed_format())
+    {
+        Ok(reader) => reader,
+        Err(error) => {
+            tracing::warn!(path, %error, "failed to open image reference");
+            return None;
+        }
+    };
+    reader.limits(image_limits());
+    let decoded = match reader.decode() {
+        Ok(decoded) => decoded,
+        Err(error) => {
+            tracing::warn!(path, %error, "image reference decode failed or exceeded size limits");
+            return None;
+        }
+    };
     let rgba = decoded.to_rgba8();
     let (width, height) = rgba.dimensions();
+    if width == 0 || height == 0 {
+        return None;
+    }
     let raster = Arc::new(ImageRaster {
         width,
         height,
@@ -142,27 +176,141 @@ fn load_raster(path: &str) -> Option<Arc<ImageRaster>> {
     Some(raster)
 }
 
-/// PDF 底图缓存渲染宽度（像素）。
+/// PDF 底图异步渲染任务状态：避免在 GUI 主线程同步解析/光栅化大 PDF。
+struct PdfRenderState {
+    /// 正在后台渲染的缓存键（`pdf:{page}:{path}`）。
+    pending: HashSet<String>,
+    /// 渲染失败的缓存键与对应文件修改时间（文件未变化时不重复重试）。
+    failed: HashMap<String, SystemTime>,
+}
+
+fn pdf_render_state() -> &'static Mutex<PdfRenderState> {
+    static STATE: OnceLock<Mutex<PdfRenderState>> = OnceLock::new();
+    STATE.get_or_init(|| {
+        Mutex::new(PdfRenderState {
+            pending: HashSet::new(),
+            failed: HashMap::new(),
+        })
+    })
+}
+
+static PDF_UNDERLAY_UPDATES: AtomicU64 = AtomicU64::new(0);
+
+fn pdf_cache_key(path: &str, page: u32) -> String {
+    format!("pdf:{page}:{path}")
+}
+
+/// 取走自上次调用以来完成的 PDF 底图后台渲染任务数量（成功或失败均计数），
+/// 调用方应在返回值 > 0 时刷新场景。
+pub fn take_pdf_underlay_updates() -> u64 {
+    PDF_UNDERLAY_UPDATES.swap(0, Ordering::AcqRel)
+}
+
+/// 是否仍有 PDF 底图在后台渲染。
+pub fn pdf_underlay_work_pending() -> bool {
+    pdf_render_state()
+        .lock()
+        .map(|state| !state.pending.is_empty())
+        .unwrap_or(false)
+}
+
+/// 指定 PDF 页面是否正在后台渲染。
+pub fn pdf_underlay_pending(path: &str, page: u32) -> bool {
+    let key = pdf_cache_key(path, page);
+    pdf_render_state()
+        .lock()
+        .map(|state| state.pending.contains(&key))
+        .unwrap_or(false)
+}
+
+/// 指定 PDF 页面在当前文件版本下是否渲染失败（损坏、加密或页码无效）。
+pub fn pdf_underlay_failed(path: &str, page: u32) -> bool {
+    let Some(modified) = std::fs::metadata(path)
+        .ok()
+        .and_then(|metadata| metadata.modified().ok())
+    else {
+        return false;
+    };
+    let key = pdf_cache_key(path, page);
+    pdf_render_state()
+        .lock()
+        .map(|state| state.failed.get(&key) == Some(&modified))
+        .unwrap_or(false)
+}
+
+/// PDF 底图后台渲染宽度（像素）。
 const PDF_RASTER_WIDTH: u32 = 1600;
 
+/// 查询 PDF 底图缓存；未命中时返回 `None` 并在后台线程渲染，不阻塞当前线程。
 fn load_pdf_raster(path: &str, page: u32) -> Option<Arc<ImageRaster>> {
     let file_path = PathBuf::from(path);
-    let modified = std::fs::metadata(&file_path).ok()?.modified().ok()?;
-    let key = format!("pdf:{page}:{path}");
+    let metadata = match std::fs::metadata(&file_path) {
+        Ok(metadata) => metadata,
+        Err(error) => {
+            tracing::warn!(path, %error, "PDF underlay file is missing or unreadable");
+            return None;
+        }
+    };
+    let modified = metadata.modified().ok()?;
+    let key = pdf_cache_key(path, page);
     if let Some((stamp, raster)) = raster_cache().lock().ok()?.entries.get(&key) {
         if *stamp == modified {
             return Some(raster.clone());
         }
     }
-    let raster = Arc::new(crate::pdf_underlay::render_pdf_page(
-        path,
-        page,
-        PDF_RASTER_WIDTH,
-    )?);
-    if let Ok(mut cache) = raster_cache().lock() {
-        cache.insert(key, modified, raster.clone());
+    {
+        let Ok(mut state) = pdf_render_state().lock() else {
+            return None;
+        };
+        if state.failed.get(&key) == Some(&modified) {
+            return None;
+        }
+        if !state.pending.insert(key.clone()) {
+            // 已有相同的后台渲染任务，等待完成后由 take_pdf_underlay_updates 通知刷新
+            return None;
+        }
+        state.failed.remove(&key);
     }
-    Some(raster)
+    let worker_path = path.to_string();
+    let worker_key = key.clone();
+    let spawned = std::thread::Builder::new()
+        .name("pdf-underlay-render".to_string())
+        .spawn(move || {
+            let result = crate::pdf_underlay::render_pdf_page(&worker_path, page, PDF_RASTER_WIDTH);
+            match result {
+                Some(raster) => {
+                    if let Ok(mut cache) = raster_cache().lock() {
+                        cache.insert(worker_key.clone(), modified, Arc::new(raster));
+                    }
+                    if let Ok(mut state) = pdf_render_state().lock() {
+                        state.failed.remove(&worker_key);
+                    }
+                }
+                None => {
+                    tracing::warn!(
+                        path = %worker_path,
+                        page,
+                        "PDF underlay render failed (corrupt, encrypted or page out of range)"
+                    );
+                    if let Ok(mut state) = pdf_render_state().lock() {
+                        state.failed.insert(worker_key.clone(), modified);
+                    }
+                }
+            }
+            if let Ok(mut state) = pdf_render_state().lock() {
+                state.pending.remove(&worker_key);
+            }
+            PDF_UNDERLAY_UPDATES.fetch_add(1, Ordering::Release);
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(path, %error, "failed to spawn PDF underlay render thread");
+        if let Ok(mut state) = pdf_render_state().lock() {
+            state.pending.remove(&key);
+        }
+        // 仍计入一次更新，避免调用方等待不存在的任务
+        PDF_UNDERLAY_UPDATES.fetch_add(1, Ordering::Release);
+    }
+    None
 }
 
 /// 某一时刻文档可见内容的只读快照。
@@ -322,5 +470,41 @@ impl SceneSnapshot {
     /// 场景中的光栅图像列表。
     pub fn images(&self) -> &[SceneImage] {
         &self.images
+    }
+}
+
+#[cfg(test)]
+mod raster_cache_tests {
+    use super::*;
+
+    fn tiny_raster() -> Arc<ImageRaster> {
+        Arc::new(ImageRaster {
+            width: 1,
+            height: 1,
+            pixels: vec![255, 255, 255, 255],
+        })
+    }
+
+    #[test]
+    fn raster_cache_bounds_entries_and_evicts_oldest() {
+        let mut cache = RasterCache::new();
+        let stamp = SystemTime::UNIX_EPOCH;
+        for index in 0..(MAX_RASTER_CACHE_ENTRIES + 8) {
+            cache.insert(format!("img-{index}"), stamp, tiny_raster());
+        }
+        assert_eq!(cache.entries.len(), MAX_RASTER_CACHE_ENTRIES);
+        assert_eq!(cache.order.len(), MAX_RASTER_CACHE_ENTRIES);
+        assert!(!cache.entries.contains_key("img-0"));
+        assert!(
+            cache
+                .entries
+                .contains_key(&format!("img-{}", MAX_RASTER_CACHE_ENTRIES + 7))
+        );
+        assert!(cache.bytes <= MAX_RASTER_CACHE_BYTES);
+        // 更新已有条目不会造成重复计数/重复队列项
+        cache.insert("img-8".to_string(), stamp, tiny_raster());
+        assert_eq!(cache.entries.len(), MAX_RASTER_CACHE_ENTRIES);
+        assert_eq!(cache.order.len(), MAX_RASTER_CACHE_ENTRIES);
+        assert_eq!(cache.bytes, MAX_RASTER_CACHE_ENTRIES * 4);
     }
 }

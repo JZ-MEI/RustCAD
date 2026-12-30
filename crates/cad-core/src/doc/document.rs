@@ -25,12 +25,24 @@ use uuid::Uuid;
 
 /// 撤销 / 重做历史最大保留步数（避免大文档历史无限占用内存）。
 const MAX_HISTORY_STEPS: usize = 200;
+/// 撤销 / 重做栈中累计编辑记录上限（避免单次批量操作包含海量实体克隆时内存暴涨）。
+const MAX_HISTORY_TOTAL_EDITS: usize = 2_000_000;
+
+fn trim_history_to(stack: &mut Vec<Vec<Edit>>, max_steps: usize, max_total_edits: usize) {
+    while stack.len() > max_steps {
+        stack.remove(0);
+    }
+    while stack.len() > 1 {
+        let total: usize = stack.iter().map(Vec::len).sum();
+        if total <= max_total_edits {
+            break;
+        }
+        stack.remove(0);
+    }
+}
 
 fn trim_history(stack: &mut Vec<Vec<Edit>>) {
-    if stack.len() > MAX_HISTORY_STEPS {
-        let excess = stack.len() - MAX_HISTORY_STEPS;
-        stack.drain(0..excess);
-    }
+    trim_history_to(stack, MAX_HISTORY_STEPS, MAX_HISTORY_TOTAL_EDITS);
 }
 
 /// 二维 CAD 文档：实体、图层、撤销/重做栈、派生空间索引与变更通知队列。
@@ -1459,5 +1471,47 @@ impl fmt::Debug for Document {
             .field("undo_depth", &self.undo_stack.len())
             .field("redo_depth", &self.redo_stack.len())
             .finish()
+    }
+}
+
+#[cfg(test)]
+mod history_limit_tests {
+    use super::*;
+
+    fn make_edits(count: usize) -> Vec<Edit> {
+        let doc = Document::new();
+        let layer = doc.default_layer();
+        let mut edits = Vec::new();
+        for _ in 0..count {
+            let entity = Entity {
+                persistent_id: Uuid::now_v7(),
+                layer,
+                style: EntityStyle::BY_LAYER,
+                geometry: Geometry::Point(Point2::new(0.0, 0.0)),
+            };
+            edits.push(Edit::EntityAdded {
+                id: EntityId::default(),
+                entity,
+            });
+        }
+        edits
+    }
+
+    #[test]
+    fn history_is_trimmed_by_step_and_total_edit_budgets() {
+        let mut stack: Vec<Vec<Edit>> = (0..5).map(|_| make_edits(1)).collect();
+        trim_history_to(&mut stack, 3, 100);
+        assert_eq!(stack.len(), 3);
+        assert_eq!(stack.iter().map(Vec::len).sum::<usize>(), 3);
+
+        // 每步编辑数很大时按总编辑数从最旧步骤淘汰，且至少保留最近一步
+        let mut stack_cache: Vec<Vec<Edit>> = Vec::new();
+        let step = make_edits(10);
+        stack_cache.push(step.clone());
+        stack_cache.push(step.clone());
+        stack_cache.push(step);
+        trim_history_to(&mut stack_cache, 200, 15);
+        assert_eq!(stack_cache.len(), 1);
+        assert_eq!(stack_cache[0].len(), 10);
     }
 }

@@ -44,6 +44,12 @@ pub(crate) struct BlockAttributeDialogState {
     pub error: Option<String>,
 }
 
+pub(crate) struct BatchPublishResultDialog {
+    pub output_dir: String,
+    pub success: usize,
+    pub failures: Vec<String>,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ArrayMode {
     Rectangular,
@@ -4047,13 +4053,36 @@ impl CadApp {
                                         .next()
                                         .unwrap_or(&image.path);
                                     plain_row(ui, "文件", short_path);
+                                    if !std::path::Path::new(&image.path).exists() {
+                                        ui.label(
+                                            egui::RichText::new(if image.is_pdf_underlay() {
+                                                "底图文件缺失或无法访问"
+                                            } else {
+                                                "图像文件缺失或无法访问"
+                                            })
+                                            .size(10.0)
+                                            .color(crate::settings::warn_color()),
+                                        );
+                                    }
                                     if image.is_pdf_underlay() {
                                         plain_row(ui, "类型", "PDF 底图");
-                                        if !std::path::Path::new(&image.path).exists() {
+                                        let pdf_page = image.pdf_page_index();
+                                        if cad_render::pdf_underlay_pending(&image.path, pdf_page) {
                                             ui.label(
-                                                egui::RichText::new("底图文件缺失或无法访问")
+                                                egui::RichText::new("正在后台渲染 PDF 页面…")
                                                     .size(10.0)
-                                                    .color(crate::settings::warn_color()),
+                                                    .color(crate::settings::text_dim()),
+                                            );
+                                        } else if cad_render::pdf_underlay_failed(
+                                            &image.path,
+                                            pdf_page,
+                                        ) {
+                                            ui.label(
+                                                egui::RichText::new(
+                                                    "PDF 页面渲染失败（可能损坏、加密或页码无效）",
+                                                )
+                                                .size(10.0)
+                                                .color(crate::settings::warn_color()),
                                             );
                                         }
                                         let page_count = cad_render::pdf_page_info(
@@ -5658,6 +5687,14 @@ impl CadApp {
                 ui.separator();
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
+                    if ui.button("打开日志目录")
+                        .on_hover_text("查看运行日志与崩溃诊断文件")
+                        .clicked()
+                    {
+                        if let Err(error) = crate::logging::open_log_dir() {
+                            self.status = error;
+                        }
+                    }
                     if ui.button("恢复默认设置").clicked() {
                         reset = true;
                     }
@@ -5826,6 +5863,52 @@ impl CadApp {
                 });
             if close_warnings {
                 self.dxf_import_warnings = None;
+            }
+        }
+        // ---------- 批量发布结果 ----------
+        if self.batch_publish_result.is_some() {
+            let mut close_result = false;
+            if let Some(result) = self.batch_publish_result.as_ref() {
+                egui::Window::new("批量发布结果")
+                    .collapsible(false)
+                    .resizable(false)
+                    .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
+                    .show(ctx, |ui| {
+                        ui.set_min_width(440.0);
+                        ui.label(
+                            egui::RichText::new(format!(
+                                "成功 {} 个 PDF，失败 {} 个",
+                                result.success,
+                                result.failures.len()
+                            ))
+                            .size(12.0)
+                            .color(crate::settings::text_primary()),
+                        );
+                        ui.label(
+                            egui::RichText::new(format!("输出目录：{}", result.output_dir))
+                                .size(10.5)
+                                .color(crate::settings::text_dim()),
+                        );
+                        ui.separator();
+                        egui::ScrollArea::vertical()
+                            .max_height(240.0)
+                            .show(ui, |ui| {
+                                for failure in &result.failures {
+                                    ui.label(
+                                        egui::RichText::new(format!("· {failure}"))
+                                            .size(11.0)
+                                            .color(crate::settings::text_muted()),
+                                    );
+                                }
+                            });
+                        ui.separator();
+                        if ui.button("关闭").clicked() {
+                            close_result = true;
+                        }
+                    });
+            }
+            if close_result {
+                self.batch_publish_result = None;
             }
         }
         // ---------- F2 命令历史 ----------
@@ -6348,23 +6431,34 @@ impl CadApp {
         // ---------- 打印预览 ----------
         if !self.print_preview {
             self.print_preview_cache = None;
+            self.preview_job = None;
+            self.preview_error = None;
         }
         if self.print_preview {
-            // 预览几何一次性光栅化到纹理并缓存，文档/页面设置变化时才重建
-            let key = crate::print::PreviewKey::new(
-                self.doc_generation,
-                self.doc.revision().value(),
-                &self.print_setup,
-                self.current_path.as_deref(),
-            );
+            // 预览在后台线程计算位图，完成后在主线程上传为纹理；文档/页面变化时重新提交
+            let key = self.current_preview_key();
             let stale = self
                 .print_preview_cache
                 .as_ref()
                 .is_none_or(|cache| cache.key != key);
             if stale {
-                let cache =
-                    crate::print::build_preview_cache(ctx, &self.doc, &self.print_setup, key);
-                self.print_preview_cache = Some(cache);
+                self.print_preview_cache = None;
+                let errored = self
+                    .preview_error
+                    .as_ref()
+                    .is_some_and(|(error_key, _)| *error_key == key);
+                if !errored {
+                    self.spawn_preview_job(ctx, key.clone());
+                }
+            }
+            let preview_pending = self.preview_job.as_ref().is_some_and(|job| job.key == key);
+            let preview_error = self
+                .preview_error
+                .as_ref()
+                .filter(|(error_key, _)| *error_key == key)
+                .map(|(_, error)| error.clone());
+            if preview_pending {
+                ctx.request_repaint_after(std::time::Duration::from_millis(80));
             }
             let cache = self.print_preview_cache.take();
             let mut close = false;
@@ -6459,6 +6553,22 @@ impl CadApp {
                                 crate::settings::text_dim(),
                             );
                         }
+                    } else if preview_pending {
+                        painter.text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "正在后台生成打印预览…",
+                            FontId::proportional(12.0),
+                            crate::settings::text_dim(),
+                        );
+                    } else if let Some(error) = &preview_error {
+                        painter.text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            format!("打印预览生成失败：{error}"),
+                            FontId::proportional(11.0),
+                            crate::settings::warn_color(),
+                        );
                     }
                     painter.rect_stroke(
                         rect,
@@ -6476,10 +6586,8 @@ impl CadApp {
                     .add_filter("PDF", &["pdf"])
                     .save_file()
                 {
-                    match crate::print::write_pdf_file(&self.doc, &self.print_setup, &path) {
-                        Ok(()) => self.status = format!("已输出 PDF: {}", path.display()),
-                        Err(error) => self.status = error,
-                    }
+                    let success = format!("已输出 PDF: {}", path.display());
+                    self.spawn_pdf_export(ctx, "输出 PDF", success, path, false);
                 }
             }
             if export_layouts {
@@ -6488,16 +6596,12 @@ impl CadApp {
                     .add_filter("PDF", &["pdf"])
                     .save_file()
                 {
-                    match crate::print::write_layouts_pdf_file(&self.doc, &path) {
-                        Ok(()) => {
-                            self.status = format!(
-                                "已按 {} 个布局输出多页 PDF: {}",
-                                self.doc.layouts().len(),
-                                path.display()
-                            )
-                        }
-                        Err(error) => self.status = error,
-                    }
+                    let layouts_count = self.doc.layouts().len();
+                    let success = format!(
+                        "已按 {layouts_count} 个布局输出多页 PDF: {}",
+                        path.display()
+                    );
+                    self.spawn_pdf_export(ctx, "输出多页布局 PDF", success, path, true);
                 }
             }
             if close {
@@ -9524,15 +9628,19 @@ impl CadApp {
                     .add_filter("PDF", &["pdf"])
                     .save_file()
                 {
-                    let result = if self.doc.layouts().is_empty() {
-                        crate::print::write_pdf_file(&self.doc, &self.print_setup, &path)
+                    let layouts = !self.doc.layouts().is_empty();
+                    let layouts_count = self.doc.layouts().len();
+                    let description = if layouts {
+                        "发布多页布局 PDF"
                     } else {
-                        crate::print::write_layouts_pdf_file(&self.doc, &path)
+                        "发布 PDF"
                     };
-                    match result {
-                        Ok(()) => self.status = format!("已发布 PDF: {}", path.display()),
-                        Err(error) => self.status = error,
-                    }
+                    let success = if layouts {
+                        format!("已发布 PDF（{layouts_count} 个布局）: {}", path.display())
+                    } else {
+                        format!("已发布 PDF: {}", path.display())
+                    };
+                    self.spawn_pdf_export(ctx, description, success, path, layouts);
                 }
             }
             Act::Purge => self.purge_document(),

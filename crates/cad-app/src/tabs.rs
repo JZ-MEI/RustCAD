@@ -77,6 +77,8 @@ impl CadApp {
         self.pending_fit = false;
         self.print_preview = false;
         self.print_preview_cache = None;
+        self.preview_job = None;
+        self.preview_error = None;
         self.reset_interaction();
         self.layer_rename = None;
         self.text_edit = None;
@@ -103,6 +105,8 @@ impl CadApp {
         self.pending_fit = false;
         self.print_preview = false;
         self.print_preview_cache = None;
+        self.preview_job = None;
+        self.preview_error = None;
         self.reset_interaction();
         self.layer_rename = None;
         self.text_edit = None;
