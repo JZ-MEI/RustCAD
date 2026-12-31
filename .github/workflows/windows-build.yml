@@ -1,0 +1,79 @@
+name: Windows Build
+
+on:
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Format / Clippy / Test
+        shell: pwsh
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: Build release binaries
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: cargo build --release -p cad-app -p cad-mcp
+
+      - name: Prepare staging and portable zip
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          $versionLine = Select-String -Path Cargo.toml -Pattern '^version = "([^"]+)"' | Select-Object -First 1
+          $version = $versionLine.Matches.Groups[1].Value
+          New-Item -ItemType Directory -Force -Path dist/stage | Out-Null
+          Copy-Item target/release/cad-app.exe dist/stage/RustCAD.exe -Force
+          Copy-Item target/release/cad-mcp.exe dist/stage/cad-mcp.exe -Force
+          Copy-Item packaging/windows/rustcad.ico dist/stage/rustcad.ico -Force
+          Copy-Item LICENSE dist/stage/LICENSE -Force
+          Copy-Item crates/cad-app/assets/icons/LICENSE-tabler dist/stage/LICENSE-tabler.txt -Force
+          Copy-Item crates/cad-app/assets/icons/LICENSE-lucide dist/stage/LICENSE-lucide.txt -Force
+          Copy-Item README.md dist/stage/README.txt -Force
+          $zipName = "RustCAD-$version-win64-portable.zip"
+          $zipPath = Join-Path (Resolve-Path dist) $zipName
+          if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
+          Push-Location dist/stage
+          Compress-Archive -Path * -DestinationPath $zipPath -CompressionLevel Optimal
+          Pop-Location
+
+      - name: Build Inno Setup installer
+        if: github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) {
+            choco install innosetup -y --no-progress
+          }
+          & $iscc packaging/windows/rustcad.iss
+
+      - name: Upload artifacts
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustcad-windows
+          path: |
+            dist/*.exe
+            dist/*.zip

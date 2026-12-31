@@ -26,7 +26,7 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
             libx11-dev libxi-dev libxcursor-dev libxrandr-dev libxext-dev \
             libgl1-mesa-dev libegl1-mesa-dev libvulkan-dev libfontconfig1-dev \
-            dpkg-dev
+            dpkg-dev rpm
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -54,3 +54,4 @@ jobs:
           path: |
             dist/*linux*.tar.gz
             dist/*.deb
+            dist/*.rpm

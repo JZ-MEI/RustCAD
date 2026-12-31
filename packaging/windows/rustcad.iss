@@ -15,7 +15,7 @@ DefaultGroupName=RustCAD
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 OutputDir=..\..\dist
-OutputBaseFilename=RustCAD-1.0.0-win64-setup
+OutputBaseFilename=RustCAD-{#MyAppVersion}-win64-setup
 SetupIconFile=rustcad.ico
 UninstallDisplayIcon={app}\rustcad.ico
 Compression=lzma2/ultra64
@@ -31,11 +31,11 @@ WizardBackColor=$00F8F6F4
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
-VersionInfoVersion=1.0.0.0
+VersionInfoVersion={#MyAppVersion}.0
 VersionInfoCompany=RustCAD
 VersionInfoDescription=RustCAD 安装程序
 VersionInfoProductName=RustCAD
-VersionInfoProductVersion=1.0.0
+VersionInfoProductVersion={#MyAppVersion}
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"

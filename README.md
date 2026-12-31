@@ -92,7 +92,7 @@ RustCAD 1.0.0 是首个稳定版本：核心工作流、原生工程格式与 MC
 
 ### 打包与平台
 - Windows：Inno Setup 安装包、便携 zip（含 `RustCAD.exe` 与 `cad-mcp.exe`）
-- Linux：Rocky 9 基线构建的通用 tar.gz、RPM 包，以及兼容 Debian 12+/Ubuntu 22.04+ 的 deb 包；提供 Linux Dockerfile 与 GitHub Actions 工作流
+- Linux：Rocky 9 基线构建的通用 tar.gz、RPM 包，以及兼容 Debian 12+/Ubuntu 22.04+ 的 deb 包；提供 Linux Dockerfile，以及构建 Linux（tar.gz/deb/rpm）与 Windows（exe/zip）安装包的 GitHub Actions 工作流
 - 系统资源采样、MCP 子进程生命周期与打印均提供 Linux 适配（打印走 CUPS）
 
 ### 1.0.0 已知限制补充
@@ -270,6 +270,7 @@ cargo test --release -p cad-app --test large_drawing_perf -- --ignored --nocaptu
 
 - **Windows**：使用 Inno Setup 6 编译 `packaging/windows/rustcad.iss` 生成安装包；便携包由发布二进制与运行所需资源组成。打包产物输出到 `dist/`，不纳入版本管理。
 - **Linux**：使用 `packaging/linux/build.sh` 生成通用 tar.gz、Debian 安装包、RPM 包；可选生成 AppImage。对应打包配置位于 `packaging/linux/`，Dockerfile 与 GitHub Actions 工作流用于提供可复现的构建环境。
+- **GitHub Actions**：`.github/workflows/linux-build.yml` 生成 Linux tar.gz / deb / rpm，`.github/workflows/windows-build.yml` 生成 Windows 安装包 exe 与便携 zip；PR 阶段只执行格式、Clippy 与测试检查，推送到 `main`/`master` 或手动触发时打包并上传 artifact。
 
 ## 开发约定
 

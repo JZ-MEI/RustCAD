@@ -91,7 +91,7 @@ RustCAD 1.0.0 is the first stable release: the core workflow, native project for
 
 ### Packaging & Platforms
 - Windows: Inno Setup installer and portable zip (with `RustCAD.exe` and `cad-mcp.exe`)
-- Linux: portable tar.gz and RPM built on a Rocky 9 baseline, plus a deb compatible with Debian 12+/Ubuntu 22.04+; Linux Dockerfile and GitHub Actions workflow provided
+- Linux: portable tar.gz and RPM built on a Rocky 9 baseline, plus a deb compatible with Debian 12+/Ubuntu 22.04+; Linux Dockerfile and GitHub Actions workflows building Linux (tar.gz/deb/rpm) and Windows (exe/zip) packages are provided
 - Linux adaptations for system monitoring, MCP child-process lifecycle and printing via CUPS
 
 ### Additional 1.0.0 Known Limitations
@@ -269,6 +269,7 @@ The benchmarks include the 100k-entity pipeline, a 120k-entity feature scenario 
 
 - **Windows**: Compile `packaging/windows/rustcad.iss` with Inno Setup 6 to build the installer; the portable package consists of the release binaries and required runtime assets. Packaging outputs go to `dist/` and are not tracked by version control.
 - **Linux**: Use `packaging/linux/build.sh` to produce the portable tarball, Debian package, and RPM package; AppImage generation is optional. Packaging configuration lives in `packaging/linux/`, and the Dockerfile and GitHub Actions workflow provide reproducible build environments.
+- **GitHub Actions**: `.github/workflows/linux-build.yml` produces Linux tar.gz / deb / rpm packages, and `.github/workflows/windows-build.yml` produces the Windows installer exe and portable zip; pull requests only run format, Clippy and test checks, while pushes to `main`/`master` or manual dispatch build and upload artifacts.
 
 ## Development Conventions
 
