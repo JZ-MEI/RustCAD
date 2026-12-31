@@ -42,9 +42,40 @@ jobs:
           cargo clippy --workspace --all-targets -- -D warnings
           cargo test --workspace
 
-      - name: Build Linux packages
+      - name: Build Linux binaries and packages (Rocky 9 / glibc 2.34 baseline)
         if: github.event_name != 'pull_request'
-        run: bash packaging/linux/build.sh
+        shell: bash
+        run: |
+          set -euo pipefail
+          container_name="rustcad-rocky-build"
+          docker rm -f "$container_name" >/dev/null 2>&1 || true
+          # 在 Rocky Linux 9 中编译 release 二进制，保证 glibc 2.34 基线（兼容 Rocky/RHEL 9）
+          docker run --name "$container_name" \
+            -v "$GITHUB_WORKSPACE:/work" \
+            -w /work \
+            rockylinux:9 \
+            bash -lc '
+              set -euo pipefail
+              dnf install -y --setopt=install_weak_deps=False \
+                gcc gcc-c++ make pkgconf-pkg-config ca-certificates \
+                libxkbcommon-devel libxkbcommon-x11-devel \
+                wayland-devel wayland-protocols-devel \
+                libX11-devel libXi-devel libXcursor-devel libXrandr-devel \
+                libXext-devel libXfixes-devel \
+                libglvnd-devel mesa-libGL-devel mesa-libEGL-devel \
+                vulkan-loader-devel vulkan-headers \
+                fontconfig-devel rust cargo
+              rustc --version
+              CARGO_TARGET_DIR=/tmp/rustcad-target cargo build --release -p cad-app -p cad-mcp
+            '
+          mkdir -p dist/rocky-target/release
+          docker cp "$container_name:/tmp/rustcad-target/release/cad-app" dist/rocky-target/release/cad-app
+          docker cp "$container_name:/tmp/rustcad-target/release/cad-mcp" dist/rocky-target/release/cad-mcp
+          docker rm "$container_name" >/dev/null
+          chmod +x dist/rocky-target/release/cad-app dist/rocky-target/release/cad-mcp
+          # 在 Ubuntu runner 上使用 Rocky 编译的二进制生成 tar.gz / deb / rpm
+          SKIP_BUILD=1 CARGO_TARGET_DIR="$PWD/dist/rocky-target" bash packaging/linux/build.sh
+          rm -rf dist/rocky-target
 
       - name: Upload artifacts
         if: github.event_name != 'pull_request'

@@ -79,7 +79,7 @@ Section: graphics
 Priority: optional
 Architecture: ${DEB_ARCH}
 Installed-Size: ${INSTALLED_SIZE}
-Depends: libc6, libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-6, libxcursor1, libxi6, libxrandr2, libgl1, libegl1, libvulkan1
+Depends: libc6 (>= 2.34), libxkbcommon0, libxkbcommon-x11-0, libwayland-client0, libx11-6, libxcursor1, libxi6, libxrandr2, libgl1, libegl1, libvulkan1
 Recommends: cups-client, fonts-noto-cjk
 Maintainer: RustCAD <rustcad@localhost>
 Description: RustCAD lightweight 2D CAD desktop application
