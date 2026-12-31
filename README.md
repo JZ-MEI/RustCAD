@@ -1,6 +1,6 @@
 # RustCAD
 
-RustCAD 是一个使用 Rust 开发的轻量二维 CAD 桌面应用，支持 Windows 与 Linux，覆盖绘图、编辑、图层、标注、原生工程、DXF 导入导出、打印/PDF、多文档、AI 助手与 MCP 实时联动。
+RustCAD 是一个使用 Rust 开发的轻量二维 CAD 桌面应用，支持 Windows、Linux 与 macOS，覆盖绘图、编辑、图层、标注、原生工程、DXF 导入导出、打印/PDF、多文档、AI 助手与 MCP 实时联动。
 
 面向最终用户的操作说明见：[用户使用说明（USER_GUIDE.md）](USER_GUIDE.md)。
 
@@ -24,6 +24,7 @@ RustCAD 1.0.0 是首个稳定版本：核心工作流、原生工程格式与 MC
 - HATCH 图案库（ANSI31/32/33/37/38、CROSS、NET、HONEYCOMB、TRIPLE、DIAGONAL、HORIZONTAL、VERTICAL）与孤岛检测（普通/外部/忽略）。
 - 稳定性与性能：打印预览、PDF 导出、批量发布、自动保存后台线程执行；文件日志轮转、panic hook 与崩溃日志；`.rcad`/DXF/PDF/图像大小限制；撤销历史累计条数上限；PDF 底图异步渲染。
 - DXF 兼容性矩阵与回归样例；12 万实体与长时运行稳定性 Release 基准。
+- macOS 支持：Intel（x86_64）与 Apple Silicon（arm64）通用应用包（`RustCAD-1.0.0-macos-universal.zip` / `.dmg`），由 GitHub Actions macOS 构建。
 
 ### 升级说明
 - 旧版本 `.rcad` 文件打开时会自动迁移到 v11，建议升级前先备份重要图纸。
@@ -36,6 +37,7 @@ RustCAD 1.0.0 是首个稳定版本：核心工作流、原生工程格式与 MC
 - 关联标注通过端点/中点/圆心捕捉建立，交点捕捉与连续标注暂不建立关联；填充图案为内置常用线型图案库，暂不支持自定义 `.pat` 文件与 SOLID 实体填充；PDF 底图依赖纯 Rust 渲染器，加密/密码保护 PDF 暂不支持；表格暂不支持合并单元格/公式。
 - 直接打印仍为模型空间单页自适应，多页布局请使用「按布局输出多页 PDF」或发布 PDF；手动保存与 MCP 保存为同步执行以确保结果可靠，Windows 系统打印对话框/GDI 打印在主线程执行。
 - AppImage 打包为可选能力，当前默认构建未包含；Linux 真实打印机与较老 Debian 11/Ubuntu 20.04 兼容性需在对应环境进一步验证。
+- macOS 应用为 ad-hoc 签名、未做 Apple 开发者签名与公证，首次启动可能触发 Gatekeeper 提示；需在 macOS 11+（Intel 或 Apple Silicon）运行。
 
 ## 已实现功能
 
@@ -92,7 +94,8 @@ RustCAD 1.0.0 是首个稳定版本：核心工作流、原生工程格式与 MC
 
 ### 打包与平台
 - Windows：Inno Setup 安装包、便携 zip（含 `RustCAD.exe` 与 `cad-mcp.exe`）
-- Linux：Rocky 9 基线构建的通用 tar.gz、RPM 包，以及兼容 Debian 12+/Ubuntu 22.04+ 的 deb 包；提供 Linux Dockerfile，以及构建 Linux（tar.gz/deb/rpm）与 Windows（exe/zip）安装包的 GitHub Actions 工作流
+- Linux：Rocky 9 基线构建的通用 tar.gz、RPM 包，以及兼容 Debian 12+/Ubuntu 22.04+ 的 deb 包；提供 Linux Dockerfile
+- macOS：Intel（x86_64）与 Apple Silicon（arm64）通用二进制 `RustCAD.app`（zip / dmg），要求 macOS 11+；由 GitHub Actions macOS 构建
 - 系统资源采样、MCP 子进程生命周期与打印均提供 Linux 适配（打印走 CUPS）
 
 ### 1.0.0 已知限制补充
@@ -199,6 +202,8 @@ RustCAD 1.0.0 是首个稳定版本：核心工作流、原生工程格式与 MC
 | `BLOCK` 参照 | 跳过不导出 | `BLOCKS` 段为空；块定义、块属性与块引用不导出 |
 | 图层/样式 | 图层名、ACI 颜色、可见性（负色号）、锁定标记、4 种内置线型；实体覆盖的颜色/线型 | 不导出线宽、透明度、真彩色、文字样式字体、标注样式 |
 
+- **macOS**：`packaging/macos/build.sh` 使用 `lipo` 合并 `x86_64-apple-darwin` 与 `aarch64-apple-darwin` 构建产物为通用二进制，生成 `RustCAD.app` 与 `RustCAD-<version>-macos-universal.zip` / `.dmg`；应用为 ad-hoc 签名，首次打开可能需右键「打开」或移除隔离属性
+
 ## Workspace 结构
 
 | 路径 | 职责 |
@@ -210,7 +215,7 @@ RustCAD 1.0.0 是首个稳定版本：核心工作流、原生工程格式与 MC
 | `crates/cad-mcp` | 独立 MCP 服务：Streamable HTTP `/mcp`、Bearer Token 鉴权、GUI 本地桥接、工具实现 |
 | `packaging/windows` | Windows Inno Setup 打包配置与资源 |
 | `packaging/linux` | Linux 打包脚本、RPM spec、桌面文件、图标、Dockerfile |
-| `.github/workflows` | GitHub Actions 构建工作流 |
+| `.github/workflows` | GitHub Actions 构建工作流（Linux / Windows / macOS） |
 
 ### `cad-app` 模块划分
 
@@ -266,11 +271,15 @@ cargo test --release -p cad-app --test large_drawing_perf -- --ignored --nocaptu
 - PDF 底图首次渲染在后台线程执行，属性面板显示「正在后台渲染 / 渲染失败」状态，完成后画布自动刷新；PDF 文件上限 256 MiB、单张图像最大 16384×16384 且解码内存上限 256 MiB；`.rcad` 归档对 manifest/geometry 解压大小设上限，DXF 导入上限 256 MiB。
 - 打开、保存、自动保存、DXF 导入、PDF 底图/图像解码失败等会在状态栏/Toast 中提示并记录日志。
 
+### macOS
+需要 macOS 11+、Xcode Command Line Tools 与 Rust（`rustup target add aarch64-apple-darwin x86_64-apple-darwin`）；使用 `packaging/macos/build.sh` 构建通用应用包，详见 `packaging/macos/README.txt`。配置文件与日志位于 `~/.rustcad/`（`settings.ini`、`logs/rustcad.log`）。
+
 ## 打包发布
 
 - **Windows**：使用 Inno Setup 6 编译 `packaging/windows/rustcad.iss` 生成安装包；便携包由发布二进制与运行所需资源组成。打包产物输出到 `dist/`，不纳入版本管理。
 - **Linux**：使用 `packaging/linux/build.sh` 生成通用 tar.gz、Debian 安装包、RPM 包；可选生成 AppImage。对应打包配置位于 `packaging/linux/`，Dockerfile 与 GitHub Actions 工作流用于提供可复现的构建环境。
-- **GitHub Actions**：`.github/workflows/linux-build.yml` 生成 Linux tar.gz / deb / rpm，`.github/workflows/windows-build.yml` 生成 Windows 安装包 exe 与便携 zip；PR 阶段只执行格式、Clippy 与测试检查，推送到 `main`/`master` 或手动触发时打包并上传 artifact。
+- **macOS**：使用 `packaging/macos/build.sh` 生成 `RustCAD-<version>-macos-universal.zip` 与 `.dmg`（同时支持 x86_64 与 arm64）；本地无法交叉打包时可借助 GitHub Actions macOS runner。
+- **GitHub Actions**：`.github/workflows/linux-build.yml` 生成 Linux tar.gz / deb / rpm，`.github/workflows/windows-build.yml` 生成 Windows 安装包 exe 与便携 zip，`.github/workflows/macos-build.yml` 生成 macOS 通用 zip / dmg；PR 阶段只执行格式、Clippy 与测试检查，推送到 `main`/`master` 或手动触发时打包并上传 artifact。
 
 ## 开发约定
 

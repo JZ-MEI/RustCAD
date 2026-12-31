@@ -18,8 +18,8 @@ This guide is for users who use RustCAD for drafting, plotting, and AI/MCP workf
 - **AI assistant**: OpenAI-compatible Chat Completions + tool calls, streaming output, multiple model profiles and query, confirmation for sensitive actions, stop/unread indicators
 - **MCP service**: GUI automatically starts/stops `cad-mcp`, Streamable HTTP + Bearer Token, real-time operations on the current canvas, 30 tools, port/token settings, conflict prompt and client config copy
 - **System resource monitor**: dedicated right-side panel showing system and current-process CPU, memory, disk, handles, and uptime
-- **Platforms**: Windows (installer/portable); Linux (tar.gz/deb/rpm, compatible with Debian 12+/Ubuntu 22.04+ and Rocky/RHEL 9 baselines; GUI runs on WSLg)
-- **Current limitations**: DXF import does not yet support HATCH, DIMENSION, ELLIPSE, SPLINE, LEADER, IMAGE, etc. (listed in warnings; see the "DXF Compatibility Matrix" in the README); intersection snaps and continue dimensions are not associated yet; hatch uses a built-in library of common line patterns (custom `.pat` files and SOLID fills are not supported yet); encrypted/password-protected PDFs are not supported for underlays; on-canvas width factor only affects layout/centering (fully applied in PDF/printing) and oblique is approximated as italic; direct printing still fits model space to one page; manual save and MCP save run synchronously; Windows installers are not code-signed yet and may trigger SmartScreen; AppImage is optional and not produced by default.
+- **Platforms**: Windows (installer/portable); Linux (tar.gz/deb/rpm, compatible with Debian 12+/Ubuntu 22.04+ and Rocky/RHEL 9 baselines; GUI runs on WSLg); macOS (universal Intel x86_64 + Apple Silicon arm64 app, macOS 11+)
+- **Current limitations**: DXF import does not yet support HATCH, DIMENSION, ELLIPSE, SPLINE, LEADER, IMAGE, etc. (listed in warnings; see the "DXF Compatibility Matrix" in the README); intersection snaps and continue dimensions are not associated yet; hatch uses a built-in library of common line patterns (custom `.pat` files and SOLID fills are not supported yet); encrypted/password-protected PDFs are not supported for underlays; on-canvas width factor only affects layout/centering (fully applied in PDF/printing) and oblique is approximated as italic; direct printing still fits model space to one page; manual save and MCP save run synchronously; Windows installers are not code-signed yet and may trigger SmartScreen; the macOS app is ad-hoc signed without Apple notarization and may require right-click Open on first launch; AppImage is optional and not produced by default.
 
 ## 1. Installation & Startup
 
@@ -33,6 +33,12 @@ This guide is for users who use RustCAD for drafting, plotting, and AI/MCP workf
 - Fedora/RHEL/Rocky: `sudo dnf install ./RustCAD-1.0.0-linux-x86_64.rpm`, then run `rustcad`.
 - Portable tarball: extract `RustCAD-1.0.0-linux-x86_64.tar.gz` and run `./RustCAD` inside the directory (`cad-mcp` must be in the same directory).
 - Linux printing requires CUPS with the `lp` command; installing `fonts-noto-cjk` is recommended for Chinese display.
+
+### macOS
+- Download and extract `RustCAD-1.0.0-macos-universal.zip`, or drag `RustCAD.app` from the `.dmg` into Applications; supports both Intel (x86_64) and Apple Silicon (arm64), requiring macOS 11+.
+- The app is ad-hoc signed without Apple Developer signing/notarization. If macOS reports an unidentified developer on first launch, right-click `RustCAD.app` and choose Open, or run:
+  `xattr -dr com.apple.quarantine /Applications/RustCAD.app`
+- Settings and logs are stored in `~/.rustcad/`; printing uses the system `lp` (CUPS) command to print a temporary PDF.
 
 - Upgrading from older versions: old `.rcad` files migrate automatically to v11 on open; back up important drawings first. Default settings and the MCP token are preserved.
 

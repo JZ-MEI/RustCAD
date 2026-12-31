@@ -1,6 +1,6 @@
 # RustCAD
 
-RustCAD is a lightweight 2D CAD desktop application written in Rust for Windows and Linux. It covers drawing and editing, layers, dimensions, native project files, DXF import/export, printing/PDF export, multi-document tabs, an AI assistant, and real-time MCP integration.
+RustCAD is a lightweight 2D CAD desktop application written in Rust for Windows, Linux and macOS. It covers drawing and editing, layers, dimensions, native project files, DXF import/export, printing/PDF export, multi-document tabs, an AI assistant, and real-time MCP integration.
 
 User guide: [USER_GUIDE-EN.md](USER_GUIDE-EN.md) (English) · [USER_GUIDE.md](USER_GUIDE.md) (Chinese).  
 中文 README: [README.md](README.md).
@@ -23,6 +23,7 @@ RustCAD 1.0.0 is the first stable release: the core workflow, native project for
 - HATCH pattern library (ANSI31/32/33/37/38, CROSS, NET, HONEYCOMB, TRIPLE, DIAGONAL, HORIZONTAL, VERTICAL) and island detection (Normal/Outer/Ignore).
 - Stability & performance: print preview, PDF export, batch publish and autosave run on background threads; rotating file logs, panic hook and crash reports; size limits for `.rcad`/DXF/PDF/images; undo history total-edit budget; asynchronous PDF underlay rendering.
 - DXF compatibility matrix with regression fixtures; 120k-entity and long-running stability Release benchmarks.
+- macOS support: universal Intel (x86_64) and Apple Silicon (arm64) app packages (`RustCAD-1.0.0-macos-universal.zip` / `.dmg`), built by GitHub Actions macOS runners.
 
 ### Upgrade notes
 - Older `.rcad` files migrate automatically to v11 on open; back up important drawings before upgrading.
@@ -34,7 +35,8 @@ RustCAD 1.0.0 is the first stable release: the core workflow, native project for
 - Canvas text supports font family and oblique (approximated as italic); width factor only affects layout/centering, while exact horizontal scaling and arbitrary oblique angles are fully applied in PDF/printing.
 - Associative dimensions are created via endpoint/midpoint/center snaps; intersection snaps and continue dimensions are not associated yet; hatch patterns are a built-in library without custom `.pat` files or SOLID fills; PDF underlays do not support encrypted/password-protected PDFs yet; table cell merge/formulas are not supported.
 - Direct printing still fits model space to a single page; use "Export all layouts as multi-page PDF" or Publish PDF for multiple pages; manual save and MCP save remain synchronous for reliable results, and the Windows print dialog/GDI printing runs on the main thread.
-- AppImage packaging is optional and not produced by default; real Linux printers and older Debian 11/Ubuntu 20.04 compatibility still need validation in corresponding environments.
+- AppImage packaging is optional and not produced by default; real Linux printers and older Debian 11/Ubuntu 20.04 compatibility still need validation in corresponding environments
+- The macOS app is ad-hoc signed without Apple Developer signing/notarization and may trigger Gatekeeper on first launch; macOS 11+ on Intel or Apple Silicon is required.
 
 ## Implemented Features
 
@@ -91,7 +93,8 @@ RustCAD 1.0.0 is the first stable release: the core workflow, native project for
 
 ### Packaging & Platforms
 - Windows: Inno Setup installer and portable zip (with `RustCAD.exe` and `cad-mcp.exe`)
-- Linux: portable tar.gz and RPM built on a Rocky 9 baseline, plus a deb compatible with Debian 12+/Ubuntu 22.04+; Linux Dockerfile and GitHub Actions workflows building Linux (tar.gz/deb/rpm) and Windows (exe/zip) packages are provided
+- Linux: portable tar.gz and RPM built on a Rocky 9 baseline, plus a deb compatible with Debian 12+/Ubuntu 22.04+; Linux Dockerfile provided
+- macOS: universal Intel (x86_64) + Apple Silicon (arm64) `RustCAD.app` (zip / dmg), requiring macOS 11+, built by GitHub Actions macOS runners
 - Linux adaptations for system monitoring, MCP child-process lifecycle and printing via CUPS
 
 ### Additional 1.0.0 Known Limitations
@@ -198,6 +201,8 @@ RustCAD 1.0.0 is the first stable release: the core workflow, native project for
 | `BLOCK` references | Skipped | `BLOCKS` section is empty; block definitions, attributes and references are not exported |
 | Layers / styles | Layer name, ACI color, visibility (negative color index), lock flag, 4 built-in linetypes; entity color/linetype overrides | Lineweight, transparency, true color, text-style fonts and dimension styles are not exported |
 
+- **macOS**: `packaging/macos/build.sh` merges `x86_64-apple-darwin` and `aarch64-apple-darwin` builds with `lipo` into universal binaries and produces `RustCAD.app`, `RustCAD-<version>-macos-universal.zip` and `.dmg`; the app is ad-hoc signed and may need right-click Open or quarantine removal on first launch
+
 ## Workspace Layout
 
 | Path | Responsibility |
@@ -209,7 +214,7 @@ RustCAD 1.0.0 is the first stable release: the core workflow, native project for
 | `crates/cad-mcp` | Standalone MCP service: Streamable HTTP `/mcp`, Bearer Token authentication, local GUI bridge, tool implementations |
 | `packaging/windows` | Windows Inno Setup packaging configuration and assets |
 | `packaging/linux` | Linux packaging scripts, RPM spec, desktop entry, icon, Dockerfile |
-| `.github/workflows` | GitHub Actions build workflow |
+| `.github/workflows` | GitHub Actions build workflows (Linux / Windows / macOS) |
 
 ### `cad-app` Modules
 
@@ -265,11 +270,15 @@ The benchmarks include the 100k-entity pipeline, a 120k-entity feature scenario 
 - PDF underlays render for the first time on a background thread; the Properties panel shows "rendering in background / render failed" status and the canvas refreshes automatically when ready. Limits: PDF files up to 256 MiB, raster images up to 16384×16384 with a 256 MiB decode budget; `.rcad` archive manifest/geometry entries have decompression limits; DXF import is limited to 256 MiB.
 - Failures when opening/saving/autosaving, importing DXF, decoding PDF underlays/images, etc. are reported via status bar/toast and written to the log.
 
+### macOS
+Requires macOS 11+, Xcode Command Line Tools and Rust (`rustup target add aarch64-apple-darwin x86_64-apple-darwin`); run `packaging/macos/build.sh` to build the universal app bundle; see `packaging/macos/README.txt`. Settings and logs live in `~/.rustcad/` (`settings.ini`, `logs/rustcad.log`).
+
 ## Packaging & Release
 
 - **Windows**: Compile `packaging/windows/rustcad.iss` with Inno Setup 6 to build the installer; the portable package consists of the release binaries and required runtime assets. Packaging outputs go to `dist/` and are not tracked by version control.
 - **Linux**: Use `packaging/linux/build.sh` to produce the portable tarball, Debian package, and RPM package; AppImage generation is optional. Packaging configuration lives in `packaging/linux/`, and the Dockerfile and GitHub Actions workflow provide reproducible build environments.
-- **GitHub Actions**: `.github/workflows/linux-build.yml` produces Linux tar.gz / deb / rpm packages, and `.github/workflows/windows-build.yml` produces the Windows installer exe and portable zip; pull requests only run format, Clippy and test checks, while pushes to `main`/`master` or manual dispatch build and upload artifacts.
+- **macOS**: Use `packaging/macos/build.sh` to produce `RustCAD-<version>-macos-universal.zip` and `.dmg` (supporting x86_64 and arm64); use the GitHub Actions macOS runner when local macOS packaging is unavailable.
+- **GitHub Actions**: `.github/workflows/linux-build.yml` produces Linux tar.gz / deb / rpm packages, `.github/workflows/windows-build.yml` produces the Windows installer exe and portable zip, and `.github/workflows/macos-build.yml` produces the macOS universal zip / dmg; pull requests only run format, Clippy and test checks, while pushes to `main`/`master` or manual dispatch build and upload artifacts.
 
 ## Development Conventions
 

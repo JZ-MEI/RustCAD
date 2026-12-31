@@ -1,0 +1,50 @@
+name: macOS Build
+
+on:
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+concurrency:
+  group: macos-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Add macOS Rust targets
+        if: github.event_name != 'pull_request'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Format / Clippy / Test
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+          cargo test --workspace
+
+      - name: Build macOS packages
+        if: github.event_name != 'pull_request'
+        run: bash packaging/macos/build.sh
+
+      - name: Upload artifacts
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustcad-macos
+          path: |
+            dist/*.zip
+            dist/*.dmg

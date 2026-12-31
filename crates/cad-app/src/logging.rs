@@ -1,6 +1,6 @@
 //! 应用日志与崩溃诊断：滚动日志文件 + panic hook。
 //!
-//! 日志默认写入 `%APPDATA%/RustCAD/logs/rustcad.log`（Linux：`~/.rustcad/logs/rustcad.log`），
+//! 日志默认写入 `%APPDATA%/RustCAD/logs/rustcad.log`（Linux/macOS：`~/.rustcad/logs/rustcad.log`），
 //! 启动时若超过 4 MiB 会轮转为 `rustcad.log.1`；终端运行时同时输出到 stderr。
 //! Windows Release 使用 `windows_subsystem = "windows"` 没有控制台，文件日志是主要诊断来源。
 

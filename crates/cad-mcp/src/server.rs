@@ -786,7 +786,37 @@ fn spawn_parent_monitor(parent_pid: u32) {
     });
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+fn spawn_parent_monitor(parent_pid: u32) {
+    use std::time::Duration;
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(2));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            if !macos_process_alive(parent_pid) {
+                tracing::info!("父进程（PID {parent_pid}）已退出，正在关闭 MCP 服务");
+                std::process::exit(0);
+            }
+        }
+    });
+}
+
+#[cfg(target_os = "macos")]
+fn macos_process_alive(pid: u32) -> bool {
+    unsafe extern "C" {
+        fn kill(pid: i32, sig: i32) -> i32;
+    }
+    let result = unsafe { kill(pid as i32, 0) };
+    if result == 0 {
+        true
+    } else {
+        // EPERM 表示进程存在但无权限发信号；ESRCH 表示不存在
+        std::io::Error::last_os_error().raw_os_error() == Some(1)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn spawn_parent_monitor(_parent_pid: u32) {}
 
 #[cfg(test)]

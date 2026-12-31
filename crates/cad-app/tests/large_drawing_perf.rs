@@ -63,7 +63,20 @@ fn rss_bytes() -> Option<u64> {
     Some(resident_pages * 4096)
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(target_os = "macos")]
+fn rss_bytes() -> Option<u64> {
+    let output = std::process::Command::new("ps")
+        .args(["-o", "rss=", "-p", &std::process::id().to_string()])
+        .output()
+        .ok()?;
+    let kb: u64 = String::from_utf8_lossy(&output.stdout)
+        .trim()
+        .parse()
+        .ok()?;
+    Some(kb.saturating_mul(1024))
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 fn rss_bytes() -> Option<u64> {
     None
 }

@@ -18,8 +18,8 @@ English version: [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 - **AI 助手**：OpenAI 兼容 Chat Completions + 工具调用、流式输出、多模型配置与查询、敏感操作确认、停止/未读提示
 - **MCP 服务**：GUI 自动启停 `cad-mcp`、Streamable HTTP + Bearer Token、实时操作当前画布、30 个工具、端口/Token 设置、冲突提示与客户端配置复制
 - **系统资源监视**：右侧独立面板展示系统与当前进程 CPU、内存、磁盘、句柄数、运行时间
-- **平台**：Windows（安装包/便携包）、Linux（tar.gz/deb/rpm，兼容 Debian 12+/Ubuntu 22.04+ 及 Rocky/RHEL 9 基线；WSLg 可运行 GUI）
-- **当前限制**：DXF 导入暂不支持 HATCH、DIMENSION、ELLIPSE、SPLINE、LEADER、IMAGE 等（会在提示中列出，详见项目 README「DXF 兼容性矩阵」）；交点捕捉与连续标注暂不建立关联；填充为内置常用线型图案库（暂不支持自定义 `.pat` 与 SOLID 实体填充）；PDF 底图暂不支持加密/密码保护文件；画布文字宽度因子仅参与排版/居中（PDF/打印完整应用），画布倾斜角以斜体近似；直接打印仍为模型空间单页自适应；手动保存与 MCP 保存为同步执行；Windows 安装包未做代码签名，可能出现 SmartScreen 提示；AppImage 为可选未默认产出。
+- **平台**：Windows（安装包/便携包）、Linux（tar.gz/deb/rpm，兼容 Debian 12+/Ubuntu 22.04+ 及 Rocky/RHEL 9 基线；WSLg 可运行 GUI）、macOS（Intel x86_64 + Apple Silicon arm64 通用应用，macOS 11+）
+- **当前限制**：DXF 导入暂不支持 HATCH、DIMENSION、ELLIPSE、SPLINE、LEADER、IMAGE 等（会在提示中列出，详见项目 README「DXF 兼容性矩阵」）；交点捕捉与连续标注暂不建立关联；填充为内置常用线型图案库（暂不支持自定义 `.pat` 与 SOLID 实体填充）；PDF 底图暂不支持加密/密码保护文件；画布文字宽度因子仅参与排版/居中（PDF/打印完整应用），画布倾斜角以斜体近似；直接打印仍为模型空间单页自适应；手动保存与 MCP 保存为同步执行；Windows 安装包未做代码签名，可能出现 SmartScreen 提示；macOS 应用为 ad-hoc 签名、未做 Apple 公证，首次启动需右键「打开」；AppImage 为可选未默认产出。
 
 ## 1. 安装与启动
 
@@ -33,6 +33,12 @@ English version: [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 - Fedora/RHEL/Rocky：`sudo dnf install ./RustCAD-1.0.0-linux-x86_64.rpm`，安装后运行 `rustcad`。
 - 通用便携包：解压 `RustCAD-1.0.0-linux-x86_64.tar.gz`，进入目录运行 `./RustCAD`（`cad-mcp` 需与它在同一目录）。
 - Linux 打印需要系统安装 CUPS，并提供 `lp` 命令；推荐安装 `fonts-noto-cjk` 保证中文显示。
+
+### macOS
+- 下载 `RustCAD-1.0.0-macos-universal.zip` 并解压，或将 `.dmg` 中的 `RustCAD.app` 拖入「应用程序」；同时支持 Intel（x86_64）与 Apple Silicon（arm64），要求 macOS 11+。
+- 当前为 ad-hoc 签名、未做 Apple 开发者签名与公证，首次启动若提示“无法验证开发者”，请右键点击 `RustCAD.app` 选择「打开」，或执行：
+  `xattr -dr com.apple.quarantine /Applications/RustCAD.app`
+- 配置与日志位于 `~/.rustcad/`；打印通过系统 `lp`（CUPS）输出临时 PDF。
 
 - 从旧版本升级：旧 `.rcad` 文件打开时会自动迁移到 v11，建议先备份重要图纸；默认设置和 MCP Token 会保留。
 

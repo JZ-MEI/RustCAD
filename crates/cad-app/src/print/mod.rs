@@ -204,6 +204,14 @@ fn default_font_candidates() -> &'static [(&'static str, u32)] {
             ("C:/Windows/Fonts/simhei.ttf", 0),
             ("C:/Windows/Fonts/simsun.ttc", 0),
         ]
+    } else if cfg!(target_os = "macos") {
+        &[
+            ("/System/Library/Fonts/PingFang.ttc", 0),
+            ("/System/Library/Fonts/Hiragino Sans GB.ttc", 0),
+            ("/System/Library/Fonts/STHeiti Light.ttc", 0),
+            ("/System/Library/Fonts/Supplemental/Songti.ttc", 0),
+            ("/Library/Fonts/Arial Unicode.ttf", 0),
+        ]
     } else {
         &[
             ("/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc", 0),
@@ -283,6 +291,33 @@ fn family_font_candidates(family: &str) -> Vec<(&'static str, u32)> {
             out.extend([
                 ("C:/Windows/Fonts/cour.ttf", 0),
                 ("C:/Windows/Fonts/msyh.ttc", 0),
+            ]);
+        }
+    } else if cfg!(target_os = "macos") {
+        if lower.contains("arial") || lower.contains("helvetica") {
+            out.extend([
+                ("/System/Library/Fonts/Supplemental/Arial.ttf", 0),
+                ("/System/Library/Fonts/Helvetica.ttc", 0),
+            ]);
+        } else if lower.contains("times") || (lower.contains("serif") && !lower.contains("sans")) {
+            out.extend([
+                ("/System/Library/Fonts/Supplemental/Times New Roman.ttf", 0),
+                ("/System/Library/Fonts/Times.ttc", 0),
+            ]);
+        } else if lower.contains("courier") || lower.contains("mono") {
+            out.extend([
+                ("/System/Library/Fonts/Supplemental/Courier New.ttf", 0),
+                ("/System/Library/Fonts/Menlo.ttc", 0),
+            ]);
+        } else if lower.contains("pingfang")
+            || lower.contains("heiti")
+            || lower.contains("songti")
+            || lower.contains("hiragino")
+        {
+            out.extend([
+                ("/System/Library/Fonts/PingFang.ttc", 0),
+                ("/System/Library/Fonts/Hiragino Sans GB.ttc", 0),
+                ("/System/Library/Fonts/Supplemental/Songti.ttc", 0),
             ]);
         }
     } else {

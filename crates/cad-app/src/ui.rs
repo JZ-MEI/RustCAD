@@ -3052,7 +3052,7 @@ impl CadApp {
                     .show(ui, |ui| {
                         ui.label(
                             egui::RichText::new(
-                                "· CPU 使用率为两次采样间隔（约 0.5 秒）内的平均占用；\n· 系统资源来自 Windows 原生 API，RustCAD 进程数据来自当前进程；\n· 大图纸重建顶点缓冲或生成打印预览时，进程 CPU/内存会短暂上升。",
+                                "· CPU 使用率为两次采样间隔（约 0.5 秒）内的平均占用；\n· 系统资源来自各平台原生接口（Windows 原生 API / Linux /proc / macOS sysctl+mach），RustCAD 进程数据来自当前进程；\n· 大图纸重建顶点缓冲或生成打印预览时，进程 CPU/内存会短暂上升。",
                             )
                             .size(10.0)
                             .color(crate::settings::text_dim()),

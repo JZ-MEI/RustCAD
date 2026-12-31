@@ -75,7 +75,8 @@ RustCAD MCP Server {version}
   RUSTCAD_MCP_HOST     覆盖监听地址
 
 配置文件:
-  %APPDATA%\\RustCAD\\settings.ini（与 RustCAD 全局设置共用；GUI 中「设置 → MCP 服务」可修改端口与 Token）
+  Windows: %APPDATA%\\RustCAD\\settings.ini
+  Linux/macOS: ~/.rustcad/settings.ini（与 RustCAD 全局设置共用；GUI 中「设置 → MCP 服务」可修改端口与 Token）
 
 客户端请求必须携带 Header:
   Authorization: Bearer <令牌>

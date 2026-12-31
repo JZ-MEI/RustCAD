@@ -1,4 +1,4 @@
-//! 系统与当前进程资源占用采样（Windows 原生 API，无额外依赖）。
+//! 系统与当前进程资源占用采样（Windows 原生 API / Linux `/proc` / macOS sysctl+mach）。
 //!
 //! 面板打开时每约 500ms 采样一次：系统 CPU、物理内存、提交内存、系统盘占用，
 //! 以及 RustCAD 当前进程的 CPU、工作集/私有内存、峰值工作集、句柄数和运行时间。
@@ -94,7 +94,7 @@ pub(crate) struct SysMonitor {
     started: Instant,
     last_sample: Option<Instant>,
     snapshot: ResourceSnapshot,
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
     last_counters: Option<RawCounters>,
 }
 
@@ -104,7 +104,7 @@ impl SysMonitor {
             started: Instant::now(),
             last_sample: None,
             snapshot: ResourceSnapshot::default(),
-            #[cfg(any(windows, target_os = "linux"))]
+            #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
             last_counters: None,
         };
         monitor.sample_now();
@@ -127,21 +127,32 @@ impl SysMonitor {
 
     fn sample_now(&mut self) {
         let uptime_secs = self.started.elapsed().as_secs();
+        let elapsed_secs = self
+            .last_sample
+            .map(|instant| instant.elapsed().as_secs_f64())
+            .unwrap_or(0.0);
         #[cfg(windows)]
         {
-            let (snapshot, counters) = windows_impl::sample(self.last_counters);
+            let (snapshot, counters) = windows_impl::sample(self.last_counters, elapsed_secs);
             self.snapshot = snapshot;
             self.snapshot.uptime_secs = uptime_secs;
             self.last_counters = Some(counters);
         }
         #[cfg(target_os = "linux")]
         {
-            let (snapshot, counters) = linux_impl::sample(self.last_counters);
+            let (snapshot, counters) = linux_impl::sample(self.last_counters, elapsed_secs);
             self.snapshot = snapshot;
             self.snapshot.uptime_secs = uptime_secs;
             self.last_counters = Some(counters);
         }
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(target_os = "macos")]
+        {
+            let (snapshot, counters) = macos_impl::sample(self.last_counters, elapsed_secs);
+            self.snapshot = snapshot;
+            self.snapshot.uptime_secs = uptime_secs;
+            self.last_counters = Some(counters);
+        }
+        #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
         {
             self.snapshot = ResourceSnapshot {
                 logical_cpus: std::thread::available_parallelism()
@@ -156,7 +167,7 @@ impl SysMonitor {
     }
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 #[derive(Clone, Copy)]
 struct RawCounters {
     sys_idle: u64,
@@ -295,7 +306,10 @@ mod linux_impl {
     };
     use std::ffi::CString;
 
-    pub(super) fn sample(last: Option<RawCounters>) -> (ResourceSnapshot, RawCounters) {
+    pub(super) fn sample(
+        last: Option<RawCounters>,
+        _elapsed_secs: f64,
+    ) -> (ResourceSnapshot, RawCounters) {
         let mut snapshot = ResourceSnapshot {
             logical_cpus: std::thread::available_parallelism()
                 .map(|n| n.get())
@@ -373,6 +387,186 @@ mod linux_impl {
                     .saturating_add(current.proc_user.saturating_sub(prev.proc_user));
                 snapshot.proc_cpu_percent = (proc_delta as f64 / total as f64 * 100.0) as f32;
                 snapshot.cpu_ready = true;
+            }
+        }
+        (snapshot, current)
+    }
+}
+
+/// macOS 资源采样：mach host_statistics / sysctl / getrusage / statvfs。
+#[cfg(target_os = "macos")]
+mod macos_impl {
+    use super::{RawCounters, ResourceSnapshot};
+    use std::ffi::c_void;
+    use std::mem::{size_of, zeroed};
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct HostCpuLoadInfo {
+        cpu_ticks: [u32; 4],
+    }
+
+    unsafe extern "C" {
+        fn mach_host_self() -> libc::mach_port_t;
+    }
+
+    fn sysctl_u64(name: &std::ffi::CStr) -> Option<u64> {
+        let mut value: u64 = 0;
+        let mut size = size_of::<u64>();
+        let ok = unsafe {
+            libc::sysctlbyname(
+                name.as_ptr(),
+                &mut value as *mut u64 as *mut c_void,
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            ) == 0
+        };
+        (ok && size == size_of::<u64>()).then_some(value)
+    }
+
+    fn system_cpu_ticks() -> Option<HostCpuLoadInfo> {
+        unsafe {
+            let host = mach_host_self();
+            let mut info = HostCpuLoadInfo::default();
+            let mut count = libc::HOST_CPU_LOAD_INFO_COUNT;
+            let result = libc::host_statistics(
+                host,
+                libc::HOST_CPU_LOAD_INFO,
+                &mut info as *mut HostCpuLoadInfo as libc::host_info_t,
+                &mut count,
+            );
+            (result == libc::KERN_SUCCESS).then_some(info)
+        }
+    }
+
+    fn system_memory_used() -> u64 {
+        let Some(total) = sysctl_u64(c"hw.memsize") else {
+            return 0;
+        };
+        let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+        if page_size <= 0 {
+            return 0;
+        }
+        let page_size = page_size as u64;
+        unsafe {
+            let host = mach_host_self();
+            let mut info: libc::vm_statistics64 = zeroed();
+            let mut count = libc::HOST_VM_INFO64_COUNT;
+            let result = libc::host_statistics64(
+                host,
+                libc::HOST_VM_INFO64,
+                &mut info as *mut libc::vm_statistics64 as libc::host_info64_t,
+                &mut count,
+            );
+            if result != libc::KERN_SUCCESS {
+                return 0;
+            }
+            let used_pages = info.active_count as u64
+                + info.wire_count as u64
+                + info.compressor_page_count as u64;
+            used_pages.saturating_mul(page_size).min(total)
+        }
+    }
+
+    pub(super) fn sample(
+        last: Option<RawCounters>,
+        elapsed_secs: f64,
+    ) -> (ResourceSnapshot, RawCounters) {
+        let logical_cpus = std::thread::available_parallelism()
+            .map(|n| n.get())
+            .unwrap_or(1);
+        let mut snapshot = ResourceSnapshot {
+            logical_cpus,
+            supported: true,
+            ..ResourceSnapshot::default()
+        };
+
+        if let Some(total) = sysctl_u64(c"hw.memsize") {
+            snapshot.sys_mem_total = total;
+            snapshot.sys_mem_used = system_memory_used();
+        }
+
+        // 根分区磁盘占用
+        unsafe {
+            let root = c"/";
+            let mut stat: libc::statvfs = zeroed();
+            if libc::statvfs(root.as_ptr(), &mut stat) == 0 {
+                let block_size = if stat.f_frsize > 0 {
+                    stat.f_frsize as u64
+                } else {
+                    stat.f_bsize as u64
+                };
+                snapshot.disk_total = (stat.f_blocks as u64).saturating_mul(block_size);
+                let free = (stat.f_bfree as u64).saturating_mul(block_size);
+                snapshot.disk_used = snapshot.disk_total.saturating_sub(free);
+            }
+        }
+
+        // 当前进程 CPU 时间（微秒）与峰值内存（macOS 上 ru_maxrss 单位为字节）
+        let mut proc_user_us = 0u64;
+        let mut proc_kernel_us = 0u64;
+        let mut peak_rss = 0u64;
+        unsafe {
+            let mut usage: libc::rusage = zeroed();
+            if libc::getrusage(libc::RUSAGE_SELF, &mut usage) == 0 {
+                proc_user_us = (usage.ru_utime.tv_sec as u64)
+                    .saturating_mul(1_000_000)
+                    .saturating_add(usage.ru_utime.tv_usec as u64);
+                proc_kernel_us = (usage.ru_stime.tv_sec as u64)
+                    .saturating_mul(1_000_000)
+                    .saturating_add(usage.ru_stime.tv_usec as u64);
+                peak_rss = usage.ru_maxrss.max(0) as u64;
+            }
+            let mut info: libc::rusage_info_v4 = zeroed();
+            let mut buffer: libc::rusage_info_t =
+                &mut info as *mut libc::rusage_info_v4 as *mut c_void;
+            if libc::proc_pid_rusage(std::process::id() as i32, libc::RUSAGE_INFO_V4, &mut buffer)
+                == 0
+            {
+                snapshot.proc_working_set = info.ri_resident_size;
+                snapshot.proc_private = info.ri_phys_footprint;
+                snapshot.proc_peak_working_set = info.ri_lifetime_max_phys_footprint;
+            }
+            if snapshot.proc_peak_working_set == 0 {
+                snapshot.proc_peak_working_set = peak_rss;
+            }
+            if snapshot.proc_working_set == 0 {
+                snapshot.proc_working_set = peak_rss;
+            }
+        }
+        snapshot.proc_handles = std::fs::read_dir("/dev/fd")
+            .map(|entries| entries.count() as u32)
+            .unwrap_or(0);
+
+        let cpu = system_cpu_ticks().unwrap_or_default();
+        let current = RawCounters {
+            sys_idle: cpu.cpu_ticks[2] as u64,
+            sys_kernel: cpu.cpu_ticks[1] as u64,
+            sys_user: (cpu.cpu_ticks[0] as u64).saturating_add(cpu.cpu_ticks[3] as u64),
+            proc_kernel: proc_kernel_us,
+            proc_user: proc_user_us,
+        };
+        if let Some(prev) = last {
+            let delta_idle = current.sys_idle.saturating_sub(prev.sys_idle);
+            let delta_kernel = current.sys_kernel.saturating_sub(prev.sys_kernel);
+            let delta_user = current.sys_user.saturating_sub(prev.sys_user);
+            let total = delta_idle
+                .saturating_add(delta_kernel)
+                .saturating_add(delta_user);
+            if total > 0 {
+                let busy = total.saturating_sub(delta_idle);
+                snapshot.sys_cpu_percent = (busy as f64 / total as f64 * 100.0) as f32;
+                snapshot.cpu_ready = true;
+            }
+            let proc_delta_us = current
+                .proc_kernel
+                .saturating_sub(prev.proc_kernel)
+                .saturating_add(current.proc_user.saturating_sub(prev.proc_user));
+            if elapsed_secs > 0.0 && logical_cpus > 0 {
+                snapshot.proc_cpu_percent =
+                    ((proc_delta_us as f64 / 1_000_000.0) / elapsed_secs / logical_cpus as f64
+                        * 100.0) as f32;
             }
         }
         (snapshot, current)
@@ -458,7 +652,10 @@ mod windows_impl {
         ) -> i32;
     }
 
-    pub(super) fn sample(last: Option<RawCounters>) -> (ResourceSnapshot, RawCounters) {
+    pub(super) fn sample(
+        last: Option<RawCounters>,
+        _elapsed_secs: f64,
+    ) -> (ResourceSnapshot, RawCounters) {
         let mut snapshot = ResourceSnapshot {
             logical_cpus: std::thread::available_parallelism()
                 .map(|n| n.get())

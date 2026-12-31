@@ -1,6 +1,6 @@
 //! 应用级全局设置：界面主题、强调色、密度、画布与绘图辅助等个性化选项。
 //!
-//! 设置持久化在 `%APPDATA%/RustCAD/settings.ini`（纯文本 key=value，不引入额外依赖）。
+//! 设置持久化在 `%APPDATA%/RustCAD/settings.ini`（Linux/macOS：`~/.rustcad/settings.ini`，纯文本 key=value）。
 
 use eframe::egui::{self, Color32, FontId, Stroke, TextStyle, vec2};
 use std::io::Write;
