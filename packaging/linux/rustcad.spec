@@ -1,4 +1,4 @@
-%{!?rustcad_version:%global rustcad_version 1.0.0}
+%{!?rustcad_version:%global rustcad_version 1.0.1}
 %{!?rustcad_bin_dir:%global rustcad_bin_dir %{_builddir}/rustcad-bin}
 %{!?rustcad_source_dir:%global rustcad_source_dir .}
 

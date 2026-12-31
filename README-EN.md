@@ -5,6 +5,26 @@ RustCAD is a lightweight 2D CAD desktop application written in Rust for Windows,
 User guide: [USER_GUIDE-EN.md](USER_GUIDE-EN.md) (English) · [USER_GUIDE.md](USER_GUIDE.md) (Chinese).  
 中文 README: [README.md](README.md).
 
+## 1.0.1 Release Notes
+
+RustCAD 1.0.1 is a stability and cross-platform packaging update. The frozen 1.0.0 guarantees for `.rcad` v11 and MCP v1.0 remain unchanged, with no data-format changes.
+
+### New
+- macOS support: universal Intel (x86_64) and Apple Silicon (arm64) app packages (`RustCAD-1.0.1-macos-universal.zip` / `.dmg`), including system resource monitoring, Chinese font fallback, MCP child-process exit monitoring, and GitHub Actions macOS packaging.
+- Complete GitHub Actions packaging:
+  - Windows workflow produces the installer exe and portable zip
+  - Linux workflow produces tar.gz / deb / rpm, compiling binaries in a Rocky Linux 9 container to keep the glibc 2.34 baseline
+  - macOS workflow produces the universal zip / dmg
+
+### Fixes
+- Fixed cross-platform compatibility of the Linux directory-loading error test.
+- Fixed the MCP contract snapshot test failing on Windows CRLF checkouts.
+- Fixed the Debian package not declaring a minimum libc6 version (now `libc6 (>= 2.34)`).
+- Fixed missing GitHub Actions Linux build dependencies (enable the Rocky 9 CRB repository for `libxkbcommon-x11-devel`).
+
+### Upgrade notes
+- Fully compatible with 1.0.0; install 1.0.1 over it directly. Old `.rcad` files continue to migrate to v11 automatically.
+
 ## 1.0.0 Release Notes
 
 RustCAD 1.0.0 is the first stable release: the core workflow, native project format and MCP tool interface are now frozen.
@@ -23,14 +43,13 @@ RustCAD 1.0.0 is the first stable release: the core workflow, native project for
 - HATCH pattern library (ANSI31/32/33/37/38, CROSS, NET, HONEYCOMB, TRIPLE, DIAGONAL, HORIZONTAL, VERTICAL) and island detection (Normal/Outer/Ignore).
 - Stability & performance: print preview, PDF export, batch publish and autosave run on background threads; rotating file logs, panic hook and crash reports; size limits for `.rcad`/DXF/PDF/images; undo history total-edit budget; asynchronous PDF underlay rendering.
 - DXF compatibility matrix with regression fixtures; 120k-entity and long-running stability Release benchmarks.
-- macOS support: universal Intel (x86_64) and Apple Silicon (arm64) app packages (`RustCAD-1.0.0-macos-universal.zip` / `.dmg`), built by GitHub Actions macOS runners.
 
 ### Upgrade notes
 - Older `.rcad` files migrate automatically to v11 on open; back up important drawings before upgrading.
 - Default settings and the MCP token are preserved; settings file paths are unchanged.
 - Windows installers are not code-signed yet and may trigger a SmartScreen warning; Linux packages are not repository-signed.
 
-### 1.0.0 Known Limitations
+### Current Known Limitations
 - DXF import does not yet support HATCH, DIMENSION, ELLIPSE, SPLINE, LEADER, IMAGE, etc. (listed in import warnings); nested INSERT, non-uniform INSERT scaling and xrefs are skipped with warnings; export is an R12 subset without block references/attributes, lineweights or transparency; see the "DXF Compatibility Matrix" below.
 - Canvas text supports font family and oblique (approximated as italic); width factor only affects layout/centering, while exact horizontal scaling and arbitrary oblique angles are fully applied in PDF/printing.
 - Associative dimensions are created via endpoint/midpoint/center snaps; intersection snaps and continue dimensions are not associated yet; hatch patterns are a built-in library without custom `.pat` files or SOLID fills; PDF underlays do not support encrypted/password-protected PDFs yet; table cell merge/formulas are not supported.
@@ -97,7 +116,7 @@ RustCAD 1.0.0 is the first stable release: the core workflow, native project for
 - macOS: universal Intel (x86_64) + Apple Silicon (arm64) `RustCAD.app` (zip / dmg), requiring macOS 11+, built by GitHub Actions macOS runners
 - Linux adaptations for system monitoring, MCP child-process lifecycle and printing via CUPS
 
-### Additional 1.0.0 Known Limitations
+### Additional Known Limitations
 - DXF import does not yet support HATCH, DIMENSION, ELLIPSE, SPLINE, LEADER, IMAGE, etc. (listed in import warnings); nested INSERT, non-uniform INSERT scaling and xrefs are skipped with warnings; export is an R12 subset without block references/attributes, lineweights or transparency; see the "DXF Compatibility Matrix"
 - Canvas text supports font family and oblique (approximated as italic); width factor only affects layout/centering, while exact horizontal scaling and arbitrary oblique angles are applied in PDF/printing
 - Associative dimensions are created via endpoint/midpoint/center snaps; intersection snaps and continue dimensions are not associated yet; hatch patterns are a built-in library of common line patterns without custom `.pat` files or SOLID fills; PDF underlays use a pure-Rust renderer and do not support encrypted/password-protected PDFs yet; table cell merge/formulas are not supported

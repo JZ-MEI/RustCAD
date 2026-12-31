@@ -4,7 +4,7 @@ This guide is for users who use RustCAD for drafting, plotting, and AI/MCP workf
 
 中文版：[USER_GUIDE.md](USER_GUIDE.md).
 
-> Applies to RustCAD 1.0.0.
+> Applies to RustCAD 1.0.1.
 
 ## Feature Overview
 
@@ -24,18 +24,18 @@ This guide is for users who use RustCAD for drafting, plotting, and AI/MCP workf
 ## 1. Installation & Startup
 
 ### Windows
-- Run `RustCAD-1.0.0-win64-setup.exe` and follow the wizard;
-- Or extract `RustCAD-1.0.0-win64-portable.zip` and double-click `RustCAD.exe`;
+- Run `RustCAD-1.0.1-win64-setup.exe` and follow the wizard;
+- Or extract `RustCAD-1.0.1-win64-portable.zip` and double-click `RustCAD.exe`;
 - System fonts are used on first launch; the MCP service is disabled by default and can be enabled in Settings.
 
 ### Linux
-- Debian/Ubuntu: `sudo apt install ./RustCAD-1.0.0-linux-amd64.deb`, then run `rustcad`; requires glibc ≥ 2.34 (Debian 12+ / Ubuntu 22.04+).
-- Fedora/RHEL/Rocky: `sudo dnf install ./RustCAD-1.0.0-linux-x86_64.rpm`, then run `rustcad`.
-- Portable tarball: extract `RustCAD-1.0.0-linux-x86_64.tar.gz` and run `./RustCAD` inside the directory (`cad-mcp` must be in the same directory).
+- Debian/Ubuntu: `sudo apt install ./RustCAD-1.0.1-linux-amd64.deb`, then run `rustcad`; requires glibc ≥ 2.34 (Debian 12+ / Ubuntu 22.04+).
+- Fedora/RHEL/Rocky: `sudo dnf install ./RustCAD-1.0.1-linux-x86_64.rpm`, then run `rustcad`.
+- Portable tarball: extract `RustCAD-1.0.1-linux-x86_64.tar.gz` and run `./RustCAD` inside the directory (`cad-mcp` must be in the same directory).
 - Linux printing requires CUPS with the `lp` command; installing `fonts-noto-cjk` is recommended for Chinese display.
 
 ### macOS
-- Download and extract `RustCAD-1.0.0-macos-universal.zip`, or drag `RustCAD.app` from the `.dmg` into Applications; supports both Intel (x86_64) and Apple Silicon (arm64), requiring macOS 11+.
+- Download and extract `RustCAD-1.0.1-macos-universal.zip`, or drag `RustCAD.app` from the `.dmg` into Applications; supports both Intel (x86_64) and Apple Silicon (arm64), requiring macOS 11+.
 - The app is ad-hoc signed without Apple Developer signing/notarization. If macOS reports an unidentified developer on first launch, right-click `RustCAD.app` and choose Open, or run:
   `xattr -dr com.apple.quarantine /Applications/RustCAD.app`
 - Settings and logs are stored in `~/.rustcad/`; printing uses the system `lp` (CUPS) command to print a temporary PDF.

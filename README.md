@@ -6,6 +6,26 @@ RustCAD 是一个使用 Rust 开发的轻量二维 CAD 桌面应用，支持 Win
 
 English docs: [README-EN.md](README-EN.md) · [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 
+## 1.0.1 更新说明
+
+RustCAD 1.0.1 为稳定性与跨平台打包更新；`.rcad` v11 与 MCP v1.0 的 1.0.0 冻结约定保持不变，无数据格式变更。
+
+### 新增
+- macOS 支持：Intel（x86_64）与 Apple Silicon（arm64）通用应用包（`RustCAD-1.0.1-macos-universal.zip` / `.dmg`），包含资源监视、中文字体回退、MCP 子进程退出监控与 GitHub Actions macOS 打包。
+- GitHub Actions 完整打包：
+  - Windows 工作流生成安装包 exe 与便携 zip
+  - Linux 工作流生成 tar.gz / deb / rpm，并在 Rocky Linux 9 容器中编译二进制以保持 glibc 2.34 基线
+  - macOS 工作流生成通用 zip / dmg
+
+### 修复
+- 修复 Linux 目录加载错误类型在测试中的跨平台兼容问题。
+- 修复 MCP 契约快照测试在 Windows CRLF 检出下失败的问题。
+- 修复 Debian 包未声明 libc6 最低版本的问题（现要求 `libc6 (>= 2.34)`）。
+- 修复 GitHub Actions Linux 构建依赖缺失（启用 Rocky 9 CRB 仓库安装 `libxkbcommon-x11-devel`）。
+
+### 升级说明
+- 与 1.0.0 完全兼容，直接安装 1.0.1 覆盖即可；旧版本 `.rcad` 文件继续自动迁移到 v11。
+
 ## 1.0.0 更新说明
 
 RustCAD 1.0.0 是首个稳定版本：核心工作流、原生工程格式与 MCP 工具接口均已冻结。
@@ -24,14 +44,13 @@ RustCAD 1.0.0 是首个稳定版本：核心工作流、原生工程格式与 MC
 - HATCH 图案库（ANSI31/32/33/37/38、CROSS、NET、HONEYCOMB、TRIPLE、DIAGONAL、HORIZONTAL、VERTICAL）与孤岛检测（普通/外部/忽略）。
 - 稳定性与性能：打印预览、PDF 导出、批量发布、自动保存后台线程执行；文件日志轮转、panic hook 与崩溃日志；`.rcad`/DXF/PDF/图像大小限制；撤销历史累计条数上限；PDF 底图异步渲染。
 - DXF 兼容性矩阵与回归样例；12 万实体与长时运行稳定性 Release 基准。
-- macOS 支持：Intel（x86_64）与 Apple Silicon（arm64）通用应用包（`RustCAD-1.0.0-macos-universal.zip` / `.dmg`），由 GitHub Actions macOS 构建。
 
 ### 升级说明
 - 旧版本 `.rcad` 文件打开时会自动迁移到 v11，建议升级前先备份重要图纸。
 - 默认配置与 MCP Token 会保留；设置文件路径不变。
 - Windows 安装包尚未进行代码签名，安装时可能出现 SmartScreen 提示；Linux 安装包未做发行版仓库签名。
 
-### 1.0.0 已知限制
+### 当前已知限制
 - DXF 导入暂不支持 HATCH、DIMENSION、ELLIPSE、SPLINE、LEADER、IMAGE 等实体（会在导入提示中列出）；嵌套 INSERT/非等比缩放 INSERT/外部参照会跳过并告警；导出为 R12 子集，不导出块引用/块属性与线宽透明度，详见下方「DXF 兼容性矩阵」。
 - 画布文字支持字体族与倾斜（斜体近似），宽度因子仅参与排版/居中；字形水平缩放与任意倾斜角在 PDF/打印中完整生效。
 - 关联标注通过端点/中点/圆心捕捉建立，交点捕捉与连续标注暂不建立关联；填充图案为内置常用线型图案库，暂不支持自定义 `.pat` 文件与 SOLID 实体填充；PDF 底图依赖纯 Rust 渲染器，加密/密码保护 PDF 暂不支持；表格暂不支持合并单元格/公式。
@@ -98,7 +117,7 @@ RustCAD 1.0.0 是首个稳定版本：核心工作流、原生工程格式与 MC
 - macOS：Intel（x86_64）与 Apple Silicon（arm64）通用二进制 `RustCAD.app`（zip / dmg），要求 macOS 11+；由 GitHub Actions macOS 构建
 - 系统资源采样、MCP 子进程生命周期与打印均提供 Linux 适配（打印走 CUPS）
 
-### 1.0.0 已知限制补充
+### 已知限制补充
 - DXF 导入暂不支持 HATCH、DIMENSION、ELLIPSE、SPLINE、LEADER、IMAGE 等实体（会在导入提示中列出）；嵌套 INSERT/非等比缩放 INSERT/外部参照会跳过并告警；导出为 R12 子集，不导出块引用/块属性与线宽透明度，详见「DXF 兼容性矩阵」
 - 画布文字支持字体族与倾斜（斜体近似），宽度因子仅参与排版/居中，字形水平缩放与任意倾斜角在 PDF/打印中完整生效
 - 关联标注通过端点/中点/圆心捕捉建立，交点捕捉与连续标注暂不建立关联；填充图案为内置常用线型图案库，暂不支持自定义 `.pat` 文件与 SOLID 实体填充；PDF 底图依赖纯 Rust 渲染器，加密/密码保护 PDF 暂不支持；表格暂不支持合并单元格/公式

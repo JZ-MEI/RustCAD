@@ -4,7 +4,7 @@
 
 English version: [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 
-> 适用版本：RustCAD 1.0.0。
+> 适用版本：RustCAD 1.0.1。
 
 ## 功能总览
 
@@ -24,18 +24,18 @@ English version: [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 ## 1. 安装与启动
 
 ### Windows
-- 运行安装包 `RustCAD-1.0.0-win64-setup.exe`，按向导完成安装；
-- 或解压 `RustCAD-1.0.0-win64-portable.zip` 后双击 `RustCAD.exe`；
+- 运行安装包 `RustCAD-1.0.1-win64-setup.exe`，按向导完成安装；
+- 或解压 `RustCAD-1.0.1-win64-portable.zip` 后双击 `RustCAD.exe`；
 - 首次启动使用系统字体；MCP 服务默认关闭，可在设置中开启。
 
 ### Linux
-- Debian/Ubuntu：`sudo apt install ./RustCAD-1.0.0-linux-amd64.deb`，安装后运行 `rustcad`；要求 glibc ≥ 2.34（Debian 12+ / Ubuntu 22.04+）。
-- Fedora/RHEL/Rocky：`sudo dnf install ./RustCAD-1.0.0-linux-x86_64.rpm`，安装后运行 `rustcad`。
-- 通用便携包：解压 `RustCAD-1.0.0-linux-x86_64.tar.gz`，进入目录运行 `./RustCAD`（`cad-mcp` 需与它在同一目录）。
+- Debian/Ubuntu：`sudo apt install ./RustCAD-1.0.1-linux-amd64.deb`，安装后运行 `rustcad`；要求 glibc ≥ 2.34（Debian 12+ / Ubuntu 22.04+）。
+- Fedora/RHEL/Rocky：`sudo dnf install ./RustCAD-1.0.1-linux-x86_64.rpm`，安装后运行 `rustcad`。
+- 通用便携包：解压 `RustCAD-1.0.1-linux-x86_64.tar.gz`，进入目录运行 `./RustCAD`（`cad-mcp` 需与它在同一目录）。
 - Linux 打印需要系统安装 CUPS，并提供 `lp` 命令；推荐安装 `fonts-noto-cjk` 保证中文显示。
 
 ### macOS
-- 下载 `RustCAD-1.0.0-macos-universal.zip` 并解压，或将 `.dmg` 中的 `RustCAD.app` 拖入「应用程序」；同时支持 Intel（x86_64）与 Apple Silicon（arm64），要求 macOS 11+。
+- 下载 `RustCAD-1.0.1-macos-universal.zip` 并解压，或将 `.dmg` 中的 `RustCAD.app` 拖入「应用程序」；同时支持 Intel（x86_64）与 Apple Silicon（arm64），要求 macOS 11+。
 - 当前为 ad-hoc 签名、未做 Apple 开发者签名与公证，首次启动若提示“无法验证开发者”，请右键点击 `RustCAD.app` 选择「打开」，或执行：
   `xattr -dr com.apple.quarantine /Applications/RustCAD.app`
 - 配置与日志位于 `~/.rustcad/`；打印通过系统 `lp`（CUPS）输出临时 PDF。
