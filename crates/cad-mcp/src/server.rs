@@ -877,9 +877,11 @@ mod tests {
     fn tools_contract_snapshot_is_frozen() {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("contracts/tools_v1.json");
         let expected = std::fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("无法读取 MCP 契约快照 {}: {error}", path.display()));
+            .unwrap_or_else(|error| panic!("无法读取 MCP 契约快照 {}: {error}", path.display()))
+            // Windows checkout 可能将文本文件转为 CRLF，比较前统一换行符
+            .replace("\r\n", "\n");
         assert_eq!(
-            tools_contract_json(),
+            tools_contract_json().replace("\r\n", "\n"),
             expected,
             "MCP 工具接口契约发生变化：1.0 起冻结工具名/参数/输出；如为非破坏性新增请审阅并更新 contracts/tools_v1.json"
         );
@@ -890,7 +892,11 @@ mod tests {
     fn regenerate_tools_contract_snapshot() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("contracts");
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("tools_v1.json"), tools_contract_json()).unwrap();
+        std::fs::write(
+            dir.join("tools_v1.json"),
+            tools_contract_json().replace("\r\n", "\n"),
+        )
+        .unwrap();
     }
 
     #[test]
