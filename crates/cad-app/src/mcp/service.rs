@@ -7,7 +7,7 @@
 //! 子进程通过 `--parent-pid` 感知父进程退出（GUI 崩溃时也会自动关闭）。
 
 use std::fs::{File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
@@ -129,22 +129,18 @@ pub(crate) fn start(
         .map_err(|error| format!("无法重定向 MCP 日志：{error}"))?;
 
     let mut command = Command::new(&exe);
+    // 凭据通过继承的标准输入管道传递，避免出现在进程命令行参数中。
     command
         .arg("--port")
         .arg(port.to_string())
-        .arg("--token")
-        .arg(token)
+        .arg("--secrets-stdin")
         .arg("--parent-pid")
         .arg(std::process::id().to_string());
-    if let Some((bridge_port, bridge_token)) = bridge {
-        command
-            .arg("--bridge-port")
-            .arg(bridge_port.to_string())
-            .arg("--bridge-token")
-            .arg(bridge_token);
+    if let Some((bridge_port, _)) = bridge {
+        command.arg("--bridge-port").arg(bridge_port.to_string());
     }
     command
-        .stdin(Stdio::null())
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::from(log_err));
     if let Some(dir) = exe.parent() {
@@ -156,9 +152,33 @@ pub(crate) fn start(
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         command.creation_flags(CREATE_NO_WINDOW);
     }
-    let child = command
+    let mut child = command
         .spawn()
         .map_err(|error| format!("启动 cad-mcp 失败（{}）：{error}", exe.display()))?;
+    let mut secrets = serde_json::Map::new();
+    secrets.insert(
+        "token".to_string(),
+        serde_json::Value::String(token.to_string()),
+    );
+    if let Some((_, bridge_token)) = bridge {
+        secrets.insert(
+            "bridge_token".to_string(),
+            serde_json::Value::String(bridge_token.to_string()),
+        );
+    }
+    let payload = serde_json::Value::Object(secrets).to_string();
+    let write_result = if let Some(mut stdin) = child.stdin.take() {
+        writeln!(stdin, "{payload}")
+            .and_then(|_| stdin.flush())
+            .map_err(|error| format!("无法向 cad-mcp 传递凭据：{error}"))
+    } else {
+        Err("cad-mcp 标准输入管道不可用".to_string())
+    };
+    if let Err(error) = write_result {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Err(error);
+    }
     tracing::info!(
         "已启动 cad-mcp 子进程：PID {}，端口 {}，日志 {}",
         child.id(),

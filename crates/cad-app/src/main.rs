@@ -13,6 +13,7 @@
 
 mod agent;
 mod app_icon;
+mod credential;
 mod field;
 mod icons;
 mod image_export;
@@ -750,14 +751,38 @@ impl CadApp {
         SceneSnapshot::from_document_with(&self.doc, |text| crate::field::expand(text, &ctx))
     }
 
+    fn rebuild_scene_full(&mut self) {
+        self.scene = SharedArc::new(self.build_scene());
+        self.scene_doc_generation = self.doc_generation;
+        self.scene_revision = Some(self.doc.revision());
+        // 全量快照已包含当前全部变更，丢弃未消费的 ChangeSet 以对齐增量基线
+        let _ = self.doc.take_changes();
+    }
+
     fn sync_scene(&mut self) {
         let revision = self.doc.revision();
-        if self.scene_doc_generation != self.doc_generation || self.scene_revision != Some(revision)
-        {
-            self.scene = SharedArc::new(self.build_scene());
-            self.scene_doc_generation = self.doc_generation;
-            self.scene_revision = Some(revision);
+        if self.scene_doc_generation != self.doc_generation {
+            self.rebuild_scene_full();
+            return;
         }
+        if self.scene_revision == Some(revision) {
+            return;
+        }
+        let changes = self.doc.take_changes();
+        if let Some(previous_revision) = self.scene_revision {
+            if previous_revision != revision && !changes.is_empty() {
+                let ctx = crate::field::context_for(&self.doc, self.current_path.as_deref());
+                let doc = &self.doc;
+                let snapshot = SharedArc::make_mut(&mut self.scene);
+                if snapshot
+                    .apply_incremental(doc, &changes, |text| crate::field::expand(text, &ctx))
+                {
+                    self.scene_revision = Some(revision);
+                    return;
+                }
+            }
+        }
+        self.rebuild_scene_full();
     }
 
     fn prune_selection(&mut self) {
@@ -4104,9 +4129,7 @@ impl CadApp {
 
     /// 强制重建场景快照（REGEN）。
     fn regenerate(&mut self) {
-        self.scene = SharedArc::new(self.build_scene());
-        self.scene_doc_generation = self.doc_generation;
-        self.scene_revision = Some(self.doc.revision());
+        self.rebuild_scene_full();
         self.status = format!("已重生成：{} 个实体", self.scene.entities().len());
     }
 
@@ -6712,6 +6735,7 @@ fn snap_label(kind: SnapType) -> &'static str {
         SnapType::Midpoint => "中点",
         SnapType::Center => "圆心",
         SnapType::Intersection => "交点",
+        SnapType::Quadrant => "象限",
     }
 }
 
@@ -6765,6 +6789,19 @@ fn draw_snap_marker(painter: &egui::Painter, pos: Pos2, kind: SnapType) {
         SnapType::Intersection => {
             painter.line_segment([pos + vec2(-size, -size), pos + vec2(size, size)], stroke);
             painter.line_segment([pos + vec2(-size, size), pos + vec2(size, -size)], stroke);
+        }
+        SnapType::Quadrant => {
+            let points = vec![
+                pos + vec2(0.0, -size - 1.0),
+                pos + vec2(size + 1.0, 0.0),
+                pos + vec2(0.0, size + 1.0),
+                pos + vec2(-size - 1.0, 0.0),
+            ];
+            painter.add(egui::Shape::convex_polygon(
+                points,
+                Color32::TRANSPARENT,
+                stroke,
+            ));
         }
     }
     let label = snap_label(kind).to_string();
@@ -7561,6 +7598,7 @@ impl eframe::App for CadApp {
                     midpoint: settings::snap_midpoint(),
                     center: settings::snap_center(),
                     intersection: settings::snap_intersection(),
+                    quadrant: settings::snap_quadrant(),
                 };
                 let object_snap = if snap_active {
                     raw_world.and_then(|world| {

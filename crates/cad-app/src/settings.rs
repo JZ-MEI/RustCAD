@@ -1,6 +1,9 @@
 //! 应用级全局设置：界面主题、强调色、密度、画布与绘图辅助等个性化选项。
 //!
 //! 设置持久化在 `%APPDATA%/RustCAD/settings.ini`（Linux/macOS：`~/.rustcad/settings.ini`，纯文本 key=value）。
+//! MCP Token 与 AI 模型 API Key 不写入该文件：优先保存到系统安全存储（Windows Credential Manager /
+//! macOS Keychain / Linux Secret Service），不可用时仅回退到权限受限的本地凭据文件；旧版设置中的
+//! 明文凭据会在加载时自动迁移并从 `settings.ini` 清理。
 
 use eframe::egui::{self, Color32, FontId, Stroke, TextStyle, vec2};
 use std::io::Write;
@@ -397,6 +400,7 @@ pub(crate) struct AppSettings {
     pub snap_midpoint: bool,
     pub snap_center: bool,
     pub snap_intersection: bool,
+    pub snap_quadrant: bool,
     // 打印
     pub print_paper: usize,
     pub print_landscape: bool,
@@ -473,6 +477,7 @@ impl Default for AppSettings {
             snap_midpoint: true,
             snap_center: true,
             snap_intersection: true,
+            snap_quadrant: true,
             print_paper: 1,
             print_landscape: true,
             print_margin_mm: 10.0,
@@ -512,6 +517,109 @@ fn config_path() -> Option<PathBuf> {
         .map(|home| PathBuf::from(home).join(".rustcad").join("settings.ini"))
 }
 
+/// 模型条目的稳定指纹（地址 + 模型名；重复条目追加序号），用于在安全存储中检索对应 API Key。
+fn agent_entry_fingerprint(base_url: &str, model: &str, occurrence: usize) -> String {
+    let base_url = base_url.trim();
+    let model = model.trim();
+    if occurrence == 0 {
+        format!("{base_url}\n{model}")
+    } else {
+        format!("{base_url}\n{model}\n#{occurrence}")
+    }
+}
+
+/// 收集需要写入安全存储的 API Key（仅包含非空密钥）。
+fn collect_agent_api_keys(
+    entries: &[AgentModelEntry],
+) -> std::collections::BTreeMap<String, String> {
+    let mut occurrences: std::collections::HashMap<(String, String), usize> =
+        std::collections::HashMap::new();
+    let mut keys = std::collections::BTreeMap::new();
+    for entry in entries {
+        let pair = (
+            entry.base_url.trim().to_string(),
+            entry.model.trim().to_string(),
+        );
+        let index = occurrences.entry(pair.clone()).or_insert(0);
+        let fingerprint = agent_entry_fingerprint(&pair.0, &pair.1, *index);
+        *index += 1;
+        let api_key = entry.api_key.trim();
+        if !api_key.is_empty() {
+            keys.insert(fingerprint, api_key.to_string());
+        }
+    }
+    keys
+}
+
+/// 用安全存储中读取到的 API Key 覆盖设置条目（保留无法匹配的历史条目密钥）。
+fn apply_stored_agent_keys(
+    entries: &mut [AgentModelEntry],
+    stored: &std::collections::BTreeMap<String, String>,
+) {
+    let mut occurrences: std::collections::HashMap<(String, String), usize> =
+        std::collections::HashMap::new();
+    for entry in entries {
+        let pair = (
+            entry.base_url.trim().to_string(),
+            entry.model.trim().to_string(),
+        );
+        let index = occurrences.entry(pair.clone()).or_insert(0);
+        let fingerprint = agent_entry_fingerprint(&pair.0, &pair.1, *index);
+        *index += 1;
+        if let Some(api_key) = stored
+            .get(&fingerprint)
+            .filter(|key| !key.trim().is_empty())
+        {
+            entry.api_key = api_key.trim().to_string();
+        }
+    }
+}
+
+/// 原子写入私有文件：同目录临时文件 + `sync_all` + rename；Unix 下目录 0700、文件 0600。
+pub(crate) fn atomic_write_private(path: &Path, text: &str) -> std::io::Result<()> {
+    let parent = path.parent().ok_or_else(|| {
+        std::io::Error::new(std::io::ErrorKind::InvalidInput, "目标路径缺少父目录")
+    })?;
+    std::fs::create_dir_all(parent)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
+    }
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().to_string())
+        .unwrap_or_else(|| "rustcad".to_string());
+    let temp = parent.join(format!(".{file_name}.tmp.{}", std::process::id()));
+    let _ = std::fs::remove_file(&temp);
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(&temp)?;
+    file.write_all(text.as_bytes())?;
+    file.sync_all()?;
+    drop(file);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o600))?;
+    }
+    if let Err(error) = std::fs::rename(&temp, path) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    Ok(())
+}
+
 impl AppSettings {
     pub(crate) fn load() -> Self {
         let mut settings = Self::default();
@@ -525,7 +633,7 @@ impl AppSettings {
         };
         let mut saw_entries = false;
         let mut saw_legacy = false;
-        let mut saw_mcp_token = false;
+        let mut saw_plaintext_secret = false;
         let mut legacy_base = String::new();
         let mut legacy_key = String::new();
         let mut legacy_model = String::new();
@@ -556,6 +664,9 @@ impl AppSettings {
                                 .unwrap_or_default()
                                 .trim()
                                 .to_string();
+                            if !api_key.is_empty() {
+                                saw_plaintext_secret = true;
+                            }
                             let model = item
                                 .get("model")
                                 .and_then(serde_json::Value::as_str)
@@ -584,6 +695,9 @@ impl AppSettings {
                 }
                 "agent_api_key" => {
                     legacy_key = value.trim().to_string();
+                    if !legacy_key.is_empty() {
+                        saw_plaintext_secret = true;
+                    }
                     saw_legacy = true;
                 }
                 "agent_model" => {
@@ -622,7 +736,7 @@ impl AppSettings {
                     let token = value.trim();
                     if !token.is_empty() {
                         settings.mcp_token = token.to_string();
-                        saw_mcp_token = true;
+                        saw_plaintext_secret = true;
                     }
                 }
                 _ => settings.apply_key_value(key.trim(), value.trim()),
@@ -658,6 +772,21 @@ impl AppSettings {
                 {
                     settings.agent_selected = index;
                 }
+            }
+        }
+        // 安全存储中的凭据优先于旧版 settings.ini 明文（明文条目随后会在保存时迁移并清理）。
+        let mut has_secure_token = false;
+        if let Some(token) = crate::credential::load_secret("mcp_token") {
+            let token: String = token.chars().filter(|c| !c.is_whitespace()).collect();
+            if !token.is_empty() {
+                settings.mcp_token = token;
+                has_secure_token = true;
+            }
+        }
+        if let Some(raw) = crate::credential::load_secret("agent_api_keys") {
+            match serde_json::from_str::<std::collections::BTreeMap<String, String>>(&raw) {
+                Ok(stored) => apply_stored_agent_keys(&mut settings.agent_models, &stored),
+                Err(error) => tracing::warn!("忽略损坏的 API Key 凭据记录：{error}"),
             }
         }
         settings.ui_scale = settings.ui_scale.clamp(0.75, 1.6);
@@ -697,8 +826,8 @@ impl AppSettings {
         if settings.mcp_token.is_empty() {
             settings.mcp_token = generate_mcp_token();
         }
-        if !saw_mcp_token {
-            // 旧配置没有 mcp_token 或为空：写回新生成的 Token，保证 GUI 与 cad-mcp 一致
+        if !has_secure_token || saw_plaintext_secret {
+            // 首次生成 Token / 旧版明文凭据迁移：持久化到安全存储并清理 settings.ini 中的明文
             settings.save();
         }
         settings
@@ -820,6 +949,9 @@ impl AppSettings {
             "snap_endpoint" => self.snap_endpoint = parse_bool(value, self.snap_endpoint),
             "snap_midpoint" => self.snap_midpoint = parse_bool(value, self.snap_midpoint),
             "snap_center" => self.snap_center = parse_bool(value, self.snap_center),
+            "snap_quadrant" => {
+                self.snap_quadrant = parse_bool(value, self.snap_quadrant);
+            }
             "snap_intersection" => {
                 self.snap_intersection = parse_bool(value, self.snap_intersection);
             }
@@ -843,9 +975,38 @@ impl AppSettings {
         let Some(path) = config_path() else {
             return;
         };
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+        let mcp_token: String = self
+            .mcp_token
+            .chars()
+            .filter(|c| !c.is_whitespace())
+            .collect();
+        if !mcp_token.is_empty() {
+            if let Err(error) = crate::credential::store_secret("mcp_token", &mcp_token) {
+                tracing::warn!("保存 MCP Token 到安全存储失败：{error}");
+            }
         }
+        let api_keys = collect_agent_api_keys(&self.agent_models);
+        if api_keys.is_empty() {
+            if let Err(error) = crate::credential::delete_secret("agent_api_keys") {
+                tracing::warn!("清理 API Key 安全存储失败：{error}");
+            }
+        } else {
+            match serde_json::to_string(&api_keys) {
+                Ok(json) => {
+                    if let Err(error) = crate::credential::store_secret("agent_api_keys", &json) {
+                        tracing::warn!("保存 API Key 到安全存储失败：{error}");
+                    }
+                }
+                Err(error) => tracing::warn!("序列化 API Key 失败：{error}"),
+            }
+        }
+        let text = self.render_settings_ini();
+        if let Err(error) = atomic_write_private(&path, &text) {
+            tracing::warn!("写入设置文件 {} 失败：{error}", path.display());
+        }
+    }
+
+    fn render_settings_ini(&self) -> String {
         let mut lines: Vec<String> = Vec::new();
         lines.push("# RustCAD 全局设置（自动生成）".to_string());
         lines.push(format!("theme={}", self.theme.key()));
@@ -903,6 +1064,7 @@ impl AppSettings {
         lines.push(format!("snap_midpoint={}", self.snap_midpoint));
         lines.push(format!("snap_center={}", self.snap_center));
         lines.push(format!("snap_intersection={}", self.snap_intersection));
+        lines.push(format!("snap_quadrant={}", self.snap_quadrant));
         lines.push(format!("print_paper={}", self.print_paper));
         lines.push(format!("print_landscape={}", self.print_landscape));
         lines.push(format!("print_margin_mm={:.1}", self.print_margin_mm));
@@ -931,19 +1093,13 @@ impl AppSettings {
         ));
         lines.push(format!("mcp_enabled={}", self.mcp_enabled));
         lines.push(format!("mcp_port={}", self.mcp_port));
-        let mcp_token: String = self
-            .mcp_token
-            .chars()
-            .filter(|c| !c.is_whitespace())
-            .collect();
-        lines.push(format!("mcp_token={mcp_token}"));
+        // 凭据（mcp_token / api_key）仅保存在系统安全存储，绝不写入 settings.ini。
         let entries: Vec<serde_json::Value> = self
             .agent_models
             .iter()
             .map(|entry| {
                 serde_json::json!({
                     "base_url": entry.base_url.replace(['\r', '\n'], ""),
-                    "api_key": entry.api_key.replace(['\r', '\n'], ""),
                     "model": entry.model.replace(['\r', '\n'], ""),
                 })
             })
@@ -953,10 +1109,7 @@ impl AppSettings {
             serde_json::to_string(&entries).unwrap_or_else(|_| "[]".to_string())
         ));
         lines.push(format!("agent_selected={}", self.agent_selected));
-        let text = lines.join("\n") + "\n";
-        if let Ok(mut file) = std::fs::File::create(path) {
-            let _ = file.write_all(text.as_bytes());
-        }
+        lines.join("\n") + "\n"
     }
 }
 
@@ -1521,6 +1674,12 @@ pub(crate) fn snap_intersection() -> bool {
         .map(|s| s.snap_intersection)
         .unwrap_or(true)
 }
+pub(crate) fn snap_quadrant() -> bool {
+    settings_cell()
+        .read()
+        .map(|s| s.snap_quadrant)
+        .unwrap_or(true)
+}
 pub(crate) fn autosave_mode() -> AutoSaveMode {
     settings_cell()
         .read()
@@ -1593,4 +1752,89 @@ pub(crate) fn invert_wheel_zoom() -> bool {
         .read()
         .map(|s| s.invert_wheel_zoom)
         .unwrap_or(false)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rendered_settings_never_contains_secrets() {
+        let settings = AppSettings {
+            mcp_token: "rcad_secret_token".to_string(),
+            agent_models: vec![AgentModelEntry {
+                base_url: "https://api.example.com/v1".to_string(),
+                api_key: "sk-super-secret".to_string(),
+                model: "demo-model".to_string(),
+            }],
+            ..Default::default()
+        };
+        let text = settings.render_settings_ini();
+        assert!(!text.contains("mcp_token="));
+        assert!(!text.contains("rcad_secret_token"));
+        assert!(!text.contains("api_key"));
+        assert!(!text.contains("sk-super-secret"));
+        assert!(text.contains("mcp_port="));
+        assert!(text.contains("https://api.example.com/v1"));
+        assert!(text.contains("demo-model"));
+    }
+
+    #[test]
+    fn agent_api_key_mapping_roundtrip_including_duplicates() {
+        let entries = vec![
+            AgentModelEntry {
+                base_url: "https://api.example.com/v1".to_string(),
+                api_key: "sk-one".to_string(),
+                model: "demo".to_string(),
+            },
+            AgentModelEntry {
+                base_url: "https://api.example.com/v1".to_string(),
+                api_key: "sk-two".to_string(),
+                model: "demo".to_string(),
+            },
+            AgentModelEntry {
+                base_url: "https://other.example.com/v1".to_string(),
+                api_key: String::new(),
+                model: "other".to_string(),
+            },
+        ];
+        let stored = collect_agent_api_keys(&entries);
+        assert_eq!(stored.len(), 2);
+        let mut loaded = entries.clone();
+        for entry in &mut loaded {
+            entry.api_key.clear();
+        }
+        apply_stored_agent_keys(&mut loaded, &stored);
+        assert_eq!(loaded[0].api_key, "sk-one");
+        assert_eq!(loaded[1].api_key, "sk-two");
+        assert_eq!(loaded[2].api_key, "");
+    }
+
+    #[test]
+    fn atomic_write_private_replaces_existing_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "rustcad-settings-atomic-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.ini");
+        atomic_write_private(&path, "first=1\n").unwrap();
+        atomic_write_private(&path, "second=2\n").unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "second=2\n");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+            let dir_mode = std::fs::metadata(&dir).unwrap().permissions().mode() & 0o777;
+            assert_eq!(dir_mode, 0o700);
+        }
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(Result::ok)
+            .filter(|entry| entry.file_name().to_string_lossy().contains(".tmp."))
+            .collect();
+        assert!(leftovers.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

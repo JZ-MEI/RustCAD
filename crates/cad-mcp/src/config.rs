@@ -1,7 +1,9 @@
 //! `cad-mcp` 配置解析：命令行参数 > 环境变量 > `%APPDATA%/RustCAD/settings.ini` > 默认值。
 //!
-//! `cad-app` 的「全局设置 → MCP 服务」页会把 `mcp_port` / `mcp_token` 写入同一个
-//! `settings.ini`，因此 GUI 中修改后重启 `cad-mcp` 即可生效；也支持命令行临时覆盖。
+//! `cad-app` 的「全局设置 → MCP 服务」页会把 `mcp_port` 写入同一个 `settings.ini`；
+//! MCP Token 不再明文写入设置文件，GUI 启动子进程时通过继承的标准输入管道传递
+//!（`--secrets-stdin`）。也支持命令行 `--token`、环境变量 `RUSTCAD_MCP_TOKEN` 覆盖，
+//! 并兼容读取旧版 `settings.ini` 中已有的 `mcp_token`。
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -24,6 +26,8 @@ pub struct CliOptions {
     pub bridge_port: Option<u16>,
     /// GUI 本地桥接一次性令牌。
     pub bridge_token: Option<String>,
+    /// 从标准输入读取一次性凭据（JSON，一行）；由 RustCAD 拉起子进程时使用。
+    pub secrets_stdin: bool,
     pub help: bool,
     pub version: bool,
 }
@@ -60,12 +64,13 @@ RustCAD MCP Server {version}
 
 选项:
   --port <端口>        监听端口（1-65535，默认 {default_port}）
-  --token <令牌>       Bearer Token（默认读取 settings.ini 中的 mcp_token，缺失时自动生成）
+  --token <令牌>       Bearer Token（不建议在共享机器上使用；默认读取 RUSTCAD_MCP_TOKEN 或旧版 settings.ini）
+  --secrets-stdin      从标准输入读取 JSON 凭据（包含 token / bridge_token 字段，由 RustCAD 图形界面自动传入）
   --host <地址>        监听地址（默认 {default_host}；对外暴露请自行评估风险）
   --transport <类型>   传输方式，目前仅支持 http（Streamable HTTP，端点 /mcp）
   --parent-pid <PID>   随指定父进程退出而自动关闭（由 RustCAD 图形界面自动传入）
   --bridge-port <端口> 转发工具调用到运行中的 RustCAD 窗口（由 RustCAD 图形界面自动传入）
-  --bridge-token <令牌> 本地桥接鉴权令牌（与 --bridge-port 成对使用）
+  --bridge-token <令牌> 本地桥接鉴权令牌（与 --bridge-port 成对使用；GUI 通过 --secrets-stdin 传递）
   -h, --help           显示本帮助
   -V, --version        显示版本号
 
@@ -77,6 +82,7 @@ RustCAD MCP Server {version}
 配置文件:
   Windows: %APPDATA%\\RustCAD\\settings.ini
   Linux/macOS: ~/.rustcad/settings.ini（与 RustCAD 全局设置共用；GUI 中「设置 → MCP 服务」可修改端口与 Token）
+  说明: 新版不再向 settings.ini 写入 mcp_token；未通过命令行/环境变量提供 Token 时每次启动自动生成临时令牌。
 
 客户端请求必须携带 Header:
   Authorization: Bearer <令牌>
@@ -174,12 +180,49 @@ where
                 }
                 options.bridge_token = Some(value);
             }
+            "--secrets-stdin" => options.secrets_stdin = true,
             other => {
                 return Err(format!("未知参数：{other}\n使用 --help 查看用法。"));
             }
         }
     }
+    if options.secrets_stdin && (options.token.is_some() || options.bridge_token.is_some()) {
+        return Err("--secrets-stdin 不能与 --token / --bridge-token 同时使用".to_string());
+    }
     Ok(options)
+}
+
+/// 从标准输入 JSON（一行）注入一次性凭据，仅当指定了 `--secrets-stdin` 时生效。
+pub fn apply_stdin_secrets(options: &mut CliOptions, input: &str) -> Result<(), String> {
+    if !options.secrets_stdin {
+        return Ok(());
+    }
+    let input = input.trim();
+    if input.is_empty() {
+        return Err("--secrets-stdin 未从标准输入读取到凭据".to_string());
+    }
+    let value: serde_json::Value = serde_json::from_str(input)
+        .map_err(|error| format!("--secrets-stdin 凭据格式非法（应为 JSON 对象）：{error}"))?;
+    let object = value
+        .as_object()
+        .ok_or_else(|| "--secrets-stdin 凭据应为 JSON 对象".to_string())?;
+    if let Some(token) = object
+        .get("token")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+    {
+        options.token = Some(token.to_string());
+    }
+    if let Some(token) = object
+        .get("bridge_token")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|token| !token.is_empty())
+    {
+        options.bridge_token = Some(token.to_string());
+    }
+    Ok(())
 }
 
 fn take_value(
@@ -229,37 +272,6 @@ pub fn read_settings_file(path: &Path) -> HashMap<String, String> {
     values
 }
 
-/// 仅更新（或追加）`settings.ini` 中的单个键，保留其余行不变。
-pub fn upsert_setting(path: &Path, key: &str, value: &str) -> std::io::Result<()> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)?;
-    }
-    let value = value.replace(['\r', '\n'], "");
-    let existing = std::fs::read_to_string(path).unwrap_or_default();
-    let mut lines: Vec<String> = Vec::new();
-    let mut replaced = false;
-    for line in existing.lines() {
-        let trimmed = line.trim();
-        let matches = trimmed
-            .split_once('=')
-            .is_some_and(|(k, _)| k.trim() == key);
-        if matches {
-            if !replaced {
-                lines.push(format!("{key}={value}"));
-                replaced = true;
-            }
-        } else {
-            lines.push(line.to_string());
-        }
-    }
-    if !replaced {
-        lines.push(format!("{key}={value}"));
-    }
-    let mut text = lines.join("\n");
-    text.push('\n');
-    std::fs::write(path, text)
-}
-
 /// 解析有效配置。`env` 用于读取环境变量，`path` 为 settings.ini 路径。
 pub fn resolve_config(
     cli: &CliOptions,
@@ -300,7 +312,12 @@ pub fn resolve_config(
 
     let mut generated_token = false;
     let (token, token_source) = if let Some(token) = cli.token.clone() {
-        (token, "命令行 --token".to_string())
+        let source = if cli.secrets_stdin {
+            "标准输入（继承管道）".to_string()
+        } else {
+            "命令行 --token".to_string()
+        };
+        (token, source)
     } else if let Some(token) = env("RUSTCAD_MCP_TOKEN")
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
@@ -315,15 +332,7 @@ pub fn resolve_config(
     } else {
         let token = generate_token();
         generated_token = true;
-        if let Some(path) = path {
-            if let Err(error) = upsert_setting(path, "mcp_token", &token) {
-                tracing::warn!(
-                    "无法把自动生成的 Token 写回配置 {}：{error}",
-                    path.display()
-                );
-            }
-        }
-        (token, "自动生成（已写入 settings.ini）".to_string())
+        (token, "自动生成（仅本次运行，未写入设置文件）".to_string())
     };
 
     let bridge = match (&cli.bridge_port, &cli.bridge_token) {
@@ -418,6 +427,56 @@ mod tests {
     }
 
     #[test]
+    fn secrets_stdin_flag_and_payload() {
+        let mut parsed = parse_args(args(&[
+            "--secrets-stdin",
+            "--port",
+            "5000",
+            "--bridge-port",
+            "51000",
+        ]))
+        .unwrap();
+        assert!(parsed.secrets_stdin);
+        assert!(parsed.token.is_none());
+        assert!(parse_args(args(&["--secrets-stdin", "--token", "abc"])).is_err());
+        assert!(parse_args(args(&["--secrets-stdin", "--bridge-token=br"])).is_err());
+
+        apply_stdin_secrets(
+            &mut parsed,
+            r#"{"token":"from_pipe","bridge_token":"br_pipe"}"#,
+        )
+        .unwrap();
+        assert_eq!(parsed.token.as_deref(), Some("from_pipe"));
+        assert_eq!(parsed.bridge_token.as_deref(), Some("br_pipe"));
+
+        let resolved = resolve_config(
+            &parsed,
+            &|_| None,
+            Some(Path::new("Z:/nonexistent/settings.ini")),
+        )
+        .unwrap();
+        assert_eq!(resolved.token, "from_pipe");
+        assert!(resolved.token_source.contains("标准输入"));
+        assert_eq!(
+            resolved.bridge,
+            Some(BridgeConfig {
+                port: 51000,
+                token: "br_pipe".to_string()
+            })
+        );
+
+        let mut empty = CliOptions {
+            secrets_stdin: true,
+            ..Default::default()
+        };
+        assert!(apply_stdin_secrets(&mut empty, "").is_err());
+        assert!(apply_stdin_secrets(&mut empty, "not-json").is_err());
+        let mut without_flag = CliOptions::default();
+        apply_stdin_secrets(&mut without_flag, r#"{"token":"ignored"}"#).unwrap();
+        assert!(without_flag.token.is_none());
+    }
+
+    #[test]
     fn precedence_cli_env_settings_default() {
         let dir = std::env::temp_dir().join(format!("cad-mcp-config-{}", Uuid::new_v4()));
         let path = dir.join("settings.ini");
@@ -459,22 +518,9 @@ mod tests {
         assert!(generated.generated_token);
         assert!(generated.token.starts_with("rcad_"));
         assert_eq!(generated.token.len(), "rcad_".len() + 32);
-        let values = read_settings_file(&missing);
-        assert_eq!(values.get("mcp_token"), Some(&generated.token));
-
-        // 再次解析应复用已写入的 Token
-        let again = resolve_config(&CliOptions::default(), &no_env, Some(&missing)).unwrap();
-        assert!(!again.generated_token);
-        assert_eq!(again.token, generated.token);
-        assert_eq!(again.port, DEFAULT_MCP_PORT);
-
-        // 写回单个键时不破坏其它配置
-        upsert_setting(&path, "mcp_token", "updated").unwrap();
-        let text = std::fs::read_to_string(&path).unwrap();
-        assert!(text.contains("theme=dark"));
-        assert!(text.contains("mcp_port=48000"));
-        assert!(text.contains("mcp_token=updated"));
-        assert_eq!(text.matches("mcp_token=").count(), 1);
+        // 自动生成的临时令牌不再写入 settings.ini（避免明文持久化）
+        assert!(!missing.exists());
+        assert!(!generated.token_source.contains("settings.ini"));
 
         // 桥接参数必须成对出现
         let no_env = |_: &str| None;

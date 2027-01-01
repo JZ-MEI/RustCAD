@@ -695,7 +695,9 @@ pub async fn run_http(config: McpConfig) -> anyhow::Result<()> {
     tracing::info!("监听地址: {local_addr}");
     tracing::info!("MCP 端点: http://{display_host}:{}/mcp", config.port);
     tracing::info!("健康检查: http://{display_host}:{}/health", config.port);
-    tracing::info!("鉴权 Header: Authorization: Bearer {}", config.token);
+    tracing::info!(
+        "鉴权 Header: Authorization: Bearer <token>（已脱敏，具体令牌见 RustCAD 设置或 RUSTCAD_MCP_TOKEN）"
+    );
     tracing::info!("Token 来源: {}", config.token_source);
     if let Some(bridge) = &config.bridge {
         tracing::info!(

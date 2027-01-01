@@ -21,7 +21,7 @@ fn init_tracing() {
 }
 
 fn main() -> anyhow::Result<()> {
-    let options = match config::parse_args(std::env::args().skip(1)) {
+    let mut options = match config::parse_args(std::env::args().skip(1)) {
         Ok(options) => options,
         Err(error) => {
             eprintln!("错误：{error}");
@@ -37,6 +37,19 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
 
+    if options.secrets_stdin {
+        use std::io::Read;
+        let mut input = String::new();
+        if let Err(error) = std::io::stdin().take(64 * 1024).read_to_string(&mut input) {
+            eprintln!("错误：读取标准输入凭据失败：{error}");
+            std::process::exit(2);
+        }
+        if let Err(error) = config::apply_stdin_secrets(&mut options, &input) {
+            eprintln!("错误：{error}");
+            std::process::exit(2);
+        }
+    }
+
     init_tracing();
     let settings_path = config::settings_path();
     let resolved = match config::resolve_config(
@@ -50,6 +63,14 @@ fn main() -> anyhow::Result<()> {
             std::process::exit(2);
         }
     };
+
+    if resolved.generated_token {
+        // 仅本次运行有效；不写入设置文件，避免明文持久化。
+        eprintln!(
+            "未提供 MCP Token，已生成本次运行临时令牌：{}",
+            resolved.token
+        );
+    }
 
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

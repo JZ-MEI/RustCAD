@@ -4966,6 +4966,9 @@ impl CadApp {
                                             changed |=
                                                 ui.checkbox(&mut st.snap_center, "圆心").changed();
                                             changed |= ui
+                                                .checkbox(&mut st.snap_quadrant, "象限")
+                                                .changed();
+                                            changed |= ui
                                                 .checkbox(&mut st.snap_intersection, "交点")
                                                 .changed();
                                         });
