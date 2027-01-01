@@ -27,22 +27,329 @@ use uuid::Uuid;
 const MAX_HISTORY_STEPS: usize = 200;
 /// 撤销 / 重做栈中累计编辑记录上限（避免单次批量操作包含海量实体克隆时内存暴涨）。
 const MAX_HISTORY_TOTAL_EDITS: usize = 2_000_000;
+/// 单条撤销 / 重做栈累计估算内存预算（64 MiB）。
+const MAX_HISTORY_TOTAL_BYTES: usize = 64 * 1024 * 1024;
+/// 单个事务最多记录的编辑操作数；超过时不记录撤销历史并清空历史栈。
+const MAX_TRANSACTION_EDITS: usize = 500_000;
 
-fn trim_history_to(stack: &mut Vec<Vec<Edit>>, max_steps: usize, max_total_edits: usize) {
-    while stack.len() > max_steps {
+#[derive(Clone, Copy)]
+struct HistoryLimits {
+    max_steps: usize,
+    max_total_edits: usize,
+    max_total_bytes: usize,
+    max_transaction_edits: usize,
+}
+
+const HISTORY_LIMITS: HistoryLimits = HistoryLimits {
+    max_steps: MAX_HISTORY_STEPS,
+    max_total_edits: MAX_HISTORY_TOTAL_EDITS,
+    max_total_bytes: MAX_HISTORY_TOTAL_BYTES,
+    max_transaction_edits: MAX_TRANSACTION_EDITS,
+};
+
+fn geometry_heap_bytes(geometry: &Geometry) -> usize {
+    match geometry {
+        Geometry::Polyline(polyline) => polyline.points.capacity() * std::mem::size_of::<Point2>(),
+        Geometry::Text(text) => text.content.capacity(),
+        Geometry::Dimension(dimension) => {
+            dimension.associations.capacity() * std::mem::size_of::<DimensionLink>()
+        }
+        Geometry::Block(block_ref) => {
+            block_ref.attributes.capacity() * std::mem::size_of::<BlockAttributeValue>()
+                + block_ref
+                    .attributes
+                    .iter()
+                    .map(|attribute| attribute.tag.capacity() + attribute.value.capacity())
+                    .sum::<usize>()
+        }
+        Geometry::Leader(leader) => {
+            leader.points.capacity() * std::mem::size_of::<Point2>() + leader.text.capacity()
+        }
+        Geometry::Spline(spline) => spline.points.capacity() * std::mem::size_of::<Point2>(),
+        Geometry::Table(table) => {
+            table.cells.capacity() * std::mem::size_of::<String>()
+                + table.cells.iter().map(String::capacity).sum::<usize>()
+        }
+        Geometry::Hatch(hatch) => {
+            hatch.boundary.capacity() * std::mem::size_of::<Point2>()
+                + hatch.pattern.capacity()
+                + hatch.islands.capacity() * std::mem::size_of::<Vec<Point2>>()
+                + hatch
+                    .islands
+                    .iter()
+                    .map(|island| island.capacity() * std::mem::size_of::<Point2>())
+                    .sum::<usize>()
+        }
+        Geometry::Image(image) => image.path.capacity(),
+        Geometry::Line(_)
+        | Geometry::Circle(_)
+        | Geometry::Arc(_)
+        | Geometry::Point(_)
+        | Geometry::Ellipse(_) => 0,
+    }
+}
+
+fn estimated_entity_bytes(entity: &Entity) -> usize {
+    std::mem::size_of::<Entity>() + geometry_heap_bytes(&entity.geometry)
+}
+
+fn estimated_layer_bytes(layer: &Layer) -> usize {
+    std::mem::size_of::<Layer>() + layer.name.capacity()
+}
+
+fn estimated_block_bytes(block: &BlockDefinition) -> usize {
+    let mut bytes = std::mem::size_of::<BlockDefinition>() + block.name.capacity();
+    bytes += block.components.capacity() * std::mem::size_of::<BlockComponent>();
+    bytes += block
+        .components
+        .iter()
+        .map(|component| component.layer_name.capacity() + geometry_heap_bytes(&component.geometry))
+        .sum::<usize>();
+    bytes += block.attributes.capacity() * std::mem::size_of::<AttributeDefinition>();
+    bytes += block
+        .attributes
+        .iter()
+        .map(|attribute| {
+            attribute.tag.capacity()
+                + attribute.prompt.capacity()
+                + attribute.default_value.capacity()
+        })
+        .sum::<usize>();
+    bytes
+}
+
+fn estimated_meta_bytes(meta: &DocumentMeta) -> usize {
+    let mut bytes = std::mem::size_of::<DocumentMeta>();
+    bytes += meta.current_text_style.capacity()
+        + meta.current_leader_style.capacity()
+        + meta.current_table_style.capacity()
+        + meta.current_layout.capacity()
+        + meta.sheet_set_title.capacity()
+        + meta.current_dimension_style.capacity();
+    bytes += meta
+        .named_views
+        .iter()
+        .map(|view| std::mem::size_of_val(view) + view.name.capacity())
+        .sum::<usize>();
+    bytes += meta
+        .layer_states
+        .iter()
+        .map(|state| {
+            std::mem::size_of_val(state)
+                + state.name.capacity()
+                + state.layers.capacity() * std::mem::size_of::<super::meta::LayerStateEntry>()
+                + state
+                    .layers
+                    .iter()
+                    .map(|entry| entry.name.capacity())
+                    .sum::<usize>()
+        })
+        .sum::<usize>();
+    bytes += meta
+        .markups
+        .iter()
+        .map(|markup| std::mem::size_of_val(markup) + markup.text.capacity())
+        .sum::<usize>();
+    bytes += meta
+        .text_styles
+        .iter()
+        .map(|style| {
+            std::mem::size_of_val(style) + style.name.capacity() + style.font_family.capacity()
+        })
+        .sum::<usize>();
+    bytes += meta
+        .leader_styles
+        .iter()
+        .map(|style| std::mem::size_of_val(style) + style.name.capacity())
+        .sum::<usize>();
+    bytes += meta
+        .table_styles
+        .iter()
+        .map(|style| std::mem::size_of_val(style) + style.name.capacity())
+        .sum::<usize>();
+    bytes += meta
+        .layouts
+        .iter()
+        .map(|layout| {
+            std::mem::size_of_val(layout)
+                + layout.name.capacity()
+                + layout.viewports.capacity() * std::mem::size_of::<super::meta::Viewport>()
+        })
+        .sum::<usize>();
+    bytes += meta
+        .sheets
+        .iter()
+        .map(|sheet| {
+            std::mem::size_of_val(sheet)
+                + sheet.number.capacity()
+                + sheet.title.capacity()
+                + sheet.path.capacity()
+        })
+        .sum::<usize>();
+    bytes += meta
+        .xrefs
+        .iter()
+        .map(|xref| std::mem::size_of_val(xref) + xref.name.capacity() + xref.path.capacity())
+        .sum::<usize>();
+    bytes += meta
+        .constraints
+        .iter()
+        .map(|constraint| {
+            std::mem::size_of_val(constraint)
+                + constraint
+                    .expression
+                    .as_ref()
+                    .map(String::capacity)
+                    .unwrap_or(0)
+        })
+        .sum::<usize>();
+    bytes += meta
+        .parameters
+        .iter()
+        .map(|parameter| {
+            std::mem::size_of_val(parameter)
+                + parameter.name.capacity()
+                + parameter.expression.capacity()
+        })
+        .sum::<usize>();
+    bytes += meta
+        .block_definition_attributes
+        .iter()
+        .map(|record| {
+            std::mem::size_of_val(record)
+                + record.attributes.capacity() * std::mem::size_of::<AttributeDefinition>()
+                + record
+                    .attributes
+                    .iter()
+                    .map(|attribute| {
+                        attribute.tag.capacity()
+                            + attribute.prompt.capacity()
+                            + attribute.default_value.capacity()
+                    })
+                    .sum::<usize>()
+        })
+        .sum::<usize>();
+    bytes += meta
+        .block_ref_attributes
+        .iter()
+        .map(|record| {
+            std::mem::size_of_val(record)
+                + record.attributes.capacity() * std::mem::size_of::<BlockAttributeValue>()
+                + record
+                    .attributes
+                    .iter()
+                    .map(|attribute| attribute.tag.capacity() + attribute.value.capacity())
+                    .sum::<usize>()
+        })
+        .sum::<usize>();
+    bytes += meta
+        .dimension_associations
+        .iter()
+        .map(|record| {
+            std::mem::size_of_val(record)
+                + record.links.capacity() * std::mem::size_of::<DimensionLink>()
+        })
+        .sum::<usize>();
+    bytes += meta.pdf_underlay_pages.capacity() * std::mem::size_of::<PdfUnderlayPageRecord>();
+    bytes += meta
+        .hatch_patterns
+        .iter()
+        .map(|record| {
+            std::mem::size_of_val(record)
+                + record.pattern.capacity()
+                + record.islands.capacity() * std::mem::size_of::<Vec<Point2>>()
+                + record
+                    .islands
+                    .iter()
+                    .map(|island| island.capacity() * std::mem::size_of::<Point2>())
+                    .sum::<usize>()
+        })
+        .sum::<usize>();
+    bytes
+}
+
+fn estimated_edit_bytes(edit: &Edit) -> usize {
+    let base = std::mem::size_of::<Edit>();
+    let payload = match edit {
+        Edit::EntityAdded { entity, .. } | Edit::EntityRemoved { entity, .. } => {
+            estimated_entity_bytes(entity)
+        }
+        Edit::EntityChanged { before, after, .. } => {
+            estimated_entity_bytes(before) + estimated_entity_bytes(after)
+        }
+        Edit::LayerAdded { layer, .. } | Edit::LayerRemoved { layer, .. } => {
+            estimated_layer_bytes(layer)
+        }
+        Edit::LayerChanged { before, after, .. } => {
+            estimated_layer_bytes(before) + estimated_layer_bytes(after)
+        }
+        Edit::BlockAdded { block } | Edit::BlockRemoved { block } => estimated_block_bytes(block),
+        Edit::BlockChanged { before, after, .. } => {
+            estimated_block_bytes(before) + estimated_block_bytes(after)
+        }
+        Edit::MetaChanged { before, after } => {
+            estimated_meta_bytes(before) + estimated_meta_bytes(after)
+        }
+    };
+    base.saturating_add(payload)
+}
+
+fn estimated_history_bytes(edits: &[Edit]) -> usize {
+    edits.iter().fold(0usize, |total, edit| {
+        total.saturating_add(estimated_edit_bytes(edit))
+    })
+}
+
+fn transaction_exceeds_history_limits(edits: &[Edit], limits: &HistoryLimits) -> bool {
+    edits.len() > limits.max_transaction_edits
+        || estimated_history_bytes(edits) > limits.max_total_bytes
+}
+
+fn trim_history_with_limits(stack: &mut Vec<Vec<Edit>>, limits: &HistoryLimits) {
+    while stack.len() > limits.max_steps {
         stack.remove(0);
     }
     while stack.len() > 1 {
         let total: usize = stack.iter().map(Vec::len).sum();
-        if total <= max_total_edits {
+        if total <= limits.max_total_edits {
             break;
         }
         stack.remove(0);
     }
+    while stack.len() > 1 {
+        let total_bytes: usize = stack.iter().fold(0usize, |total, edits| {
+            total.saturating_add(estimated_history_bytes(edits))
+        });
+        if total_bytes <= limits.max_total_bytes {
+            break;
+        }
+        stack.remove(0);
+    }
+    if stack.len() == 1 {
+        let only = &stack[0];
+        if only.len() > limits.max_total_edits
+            || estimated_history_bytes(only) > limits.max_total_bytes
+        {
+            stack.clear();
+        }
+    }
+}
+
+#[cfg(test)]
+fn trim_history_to(stack: &mut Vec<Vec<Edit>>, max_steps: usize, max_total_edits: usize) {
+    trim_history_with_limits(
+        stack,
+        &HistoryLimits {
+            max_steps,
+            max_total_edits,
+            max_total_bytes: usize::MAX,
+            max_transaction_edits: usize::MAX,
+        },
+    );
 }
 
 fn trim_history(stack: &mut Vec<Vec<Edit>>) {
-    trim_history_to(stack, MAX_HISTORY_STEPS, MAX_HISTORY_TOTAL_EDITS);
+    trim_history_with_limits(stack, &HISTORY_LIMITS);
 }
 
 /// 二维 CAD 文档：实体、图层、撤销/重做栈、派生空间索引与变更通知队列。
@@ -50,7 +357,8 @@ fn trim_history(stack: &mut Vec<Vec<Edit>>) {
 /// - 所有修改必须经 [`Document::transact`] / [`Document::begin_transaction`] 完成。
 /// - 实体、图层槽位只分配不回收（删除后保留墓碑），因此 `EntityId` / `LayerId`
 ///   句柄在 undo / redo 全过程保持稳定。
-/// - 每次修订自动重建空间索引（`bulk_load`）；空间查询统一走 [`Document::spatial_index`]。
+/// - 每次修订更新空间索引：普通实体增删改增量更新，块/图层等全局变更整体重建（`bulk_load`）；
+///   空间查询统一走 [`Document::spatial_index`]。
 /// - 每次非空提交、撤销、重做都会向通知队列推入一条 [`ChangeSet`]，
 ///   观察者通过 [`Document::take_changes`] 取走。
 pub struct Document {
@@ -1168,6 +1476,15 @@ impl Document {
                 Geometry::Circle(circle) => {
                     if snap == SnapType::Center {
                         consider(circle.center());
+                    } else if snap == SnapType::Quadrant {
+                        for angle in [
+                            0.0,
+                            std::f64::consts::FRAC_PI_2,
+                            std::f64::consts::PI,
+                            3.0 * std::f64::consts::FRAC_PI_2,
+                        ] {
+                            consider(circle.point_at_angle(angle));
+                        }
                     }
                 }
                 Geometry::Arc(arc) => match snap {
@@ -1177,6 +1494,18 @@ impl Document {
                         consider(arc.end_point());
                     }
                     SnapType::Midpoint => consider(arc.point_at(0.5)),
+                    SnapType::Quadrant => {
+                        for angle in [
+                            0.0,
+                            std::f64::consts::FRAC_PI_2,
+                            std::f64::consts::PI,
+                            3.0 * std::f64::consts::FRAC_PI_2,
+                        ] {
+                            if arc.contains_angle(angle) {
+                                consider(arc.point_at_angle(angle));
+                            }
+                        }
+                    }
                     SnapType::Intersection => {}
                 },
                 Geometry::Polyline(polyline) => {
@@ -1198,7 +1527,8 @@ impl Document {
                 Geometry::Ellipse(ellipse) => {
                     if snap == SnapType::Center {
                         consider(ellipse.center());
-                    } else if snap == SnapType::Endpoint {
+                    } else if matches!(snap, SnapType::Endpoint | SnapType::Quadrant) {
+                        // Endpoint 保留用于兼容旧版已保存的椭圆关联标注链接
                         for t in [0.0, 0.25, 0.5, 0.75] {
                             consider(ellipse.point_at(t));
                         }
@@ -1327,9 +1657,10 @@ impl Document {
         let revision = self.revision.next();
         let mut change_set = ChangeSet::from_edits(revision, ChangeSource::Undo, &edits);
         change_set.invert();
+        let change_set = self.finish_revision(revision, change_set, &edits);
         self.redo_stack.push(edits);
         trim_history(&mut self.redo_stack);
-        Some(self.finish_revision(revision, change_set))
+        Some(change_set)
     }
 
     /// 重做最近一次被撤销的事务；无可重做内容时返回 `None`。
@@ -1346,13 +1677,19 @@ impl Document {
         }
         let revision = self.revision.next();
         let change_set = ChangeSet::from_edits(revision, ChangeSource::Redo, &edits);
+        let change_set = self.finish_revision(revision, change_set, &edits);
         self.undo_stack.push(edits);
         trim_history(&mut self.undo_stack);
-        Some(self.finish_revision(revision, change_set))
+        Some(change_set)
     }
 
-    /// 事务提交结果：递增修订号、压入撤销栈（清空重做栈）、重建索引、发出通知。
+    /// 事务提交结果：递增修订号、压入撤销栈（清空重做栈）、更新索引、发出通知。
     pub(crate) fn finish_edit(&mut self, edits: Vec<Edit>) -> ChangeSet {
+        self.finish_edit_with_limits(edits, HISTORY_LIMITS)
+    }
+
+    /// 按指定历史限额提交编辑（单元测试可传入较小的限额验证策略）。
+    fn finish_edit_with_limits(&mut self, edits: Vec<Edit>, limits: HistoryLimits) -> ChangeSet {
         let revision = self.revision.next();
         let change_set = ChangeSet::from_edits(revision, ChangeSource::Edit, &edits);
         let _span = tracing::debug_span!(
@@ -1361,15 +1698,74 @@ impl Document {
             edits = edits.len()
         )
         .entered();
-        self.undo_stack.push(edits);
-        trim_history(&mut self.undo_stack);
         self.redo_stack.clear();
-        self.finish_revision(revision, change_set)
+        let change_set = self.finish_revision(revision, change_set, &edits);
+        if transaction_exceeds_history_limits(&edits, &limits) {
+            // 超大单次事务：文档修改正常生效，但不记录撤销历史并清空历史栈，
+            // 避免半截历史与当前文档状态不一致，同时避免内存暴涨。
+            tracing::warn!(
+                edits = edits.len(),
+                estimated_bytes = estimated_history_bytes(&edits),
+                max_transaction_edits = limits.max_transaction_edits,
+                max_total_bytes = limits.max_total_bytes,
+                "单次事务超过撤销历史限额，已清空撤销/重做历史"
+            );
+            self.undo_stack.clear();
+        } else {
+            self.undo_stack.push(edits);
+            trim_history_with_limits(&mut self.undo_stack, &limits);
+        }
+        change_set
     }
 
-    fn finish_revision(&mut self, revision: Revision, change_set: ChangeSet) -> ChangeSet {
+    /// 只有图层/块定义等全局编辑会影响块参照包围盒或触发全局失效，此时整体重建索引；
+    /// 纯实体编辑（增删改/样式属性变动）走增量更新。
+    fn edits_require_full_index_rebuild(edits: &[Edit]) -> bool {
+        edits.iter().any(|edit| {
+            matches!(
+                edit,
+                Edit::LayerAdded { .. }
+                    | Edit::LayerRemoved { .. }
+                    | Edit::LayerChanged { .. }
+                    | Edit::BlockAdded { .. }
+                    | Edit::BlockRemoved { .. }
+                    | Edit::BlockChanged { .. }
+            )
+        })
+    }
+
+    fn finish_revision(
+        &mut self,
+        revision: Revision,
+        change_set: ChangeSet,
+        edits: &[Edit],
+    ) -> ChangeSet {
         self.revision = revision;
-        self.rebuild_index();
+        if Self::edits_require_full_index_rebuild(edits) {
+            self.rebuild_index();
+        } else {
+            let mut affected: Vec<EntityId> = edits
+                .iter()
+                .filter_map(|edit| match edit {
+                    Edit::EntityAdded { id, .. }
+                    | Edit::EntityRemoved { id, .. }
+                    | Edit::EntityChanged { id, .. } => Some(*id),
+                    _ => None,
+                })
+                .collect();
+            affected.sort_unstable();
+            affected.dedup();
+            let updates: Vec<(EntityId, Option<Aabb>)> = affected
+                .into_iter()
+                .map(|id| {
+                    let bounds = self
+                        .entity(id)
+                        .and_then(|entity| self.geometry_bounds(entity.geometry()));
+                    (id, bounds)
+                })
+                .collect();
+            self.index.apply_updates(self.revision, updates);
+        }
         self.pending_changes.push(change_set.clone());
         change_set
     }
@@ -1513,5 +1909,125 @@ mod history_limit_tests {
         trim_history_to(&mut stack_cache, 200, 15);
         assert_eq!(stack_cache.len(), 1);
         assert_eq!(stack_cache[0].len(), 10);
+    }
+
+    fn point_edit(x: f64) -> Vec<Edit> {
+        let doc = Document::new();
+        let layer = doc.default_layer();
+        vec![Edit::EntityAdded {
+            id: EntityId::default(),
+            entity: Entity {
+                persistent_id: Uuid::now_v7(),
+                layer,
+                style: EntityStyle::BY_LAYER,
+                geometry: Geometry::Point(Point2::new(x, 0.0)),
+            },
+        }]
+    }
+
+    #[test]
+    fn history_byte_estimate_includes_large_geometry_payloads() {
+        let doc = Document::new();
+        let layer = doc.default_layer();
+        let line_edit = vec![Edit::EntityAdded {
+            id: EntityId::default(),
+            entity: Entity {
+                persistent_id: Uuid::now_v7(),
+                layer,
+                style: EntityStyle::BY_LAYER,
+                geometry: Geometry::Line(crate::geom::Segment::new(
+                    Point2::new(0.0, 0.0),
+                    Point2::new(1.0, 0.0),
+                )),
+            },
+        }];
+        let large_points: Vec<Point2> = (0..2000)
+            .map(|index| Point2::new(index as f64, 0.0))
+            .collect();
+        let polyline_edit = vec![Edit::EntityAdded {
+            id: EntityId::default(),
+            entity: Entity {
+                persistent_id: Uuid::now_v7(),
+                layer,
+                style: EntityStyle::BY_LAYER,
+                geometry: Geometry::Polyline(crate::geom::Polyline::new(large_points, false)),
+            },
+        }];
+        let small = estimated_history_bytes(&line_edit);
+        let large = estimated_history_bytes(&polyline_edit);
+        assert!(
+            large >= small + 2000 * std::mem::size_of::<Point2>(),
+            "large={large} small={small}"
+        );
+    }
+
+    #[test]
+    fn history_is_trimmed_by_byte_budget_and_single_step_is_hard_capped() {
+        let step = point_edit(0.0);
+        let step_bytes = estimated_history_bytes(&step);
+        let mut stack: Vec<Vec<Edit>> = (0..4).map(|_| step.clone()).collect();
+        let limits = HistoryLimits {
+            max_steps: 100,
+            max_total_edits: 1000,
+            max_total_bytes: step_bytes * 2 + 1,
+            max_transaction_edits: 1000,
+        };
+        trim_history_with_limits(&mut stack, &limits);
+        assert_eq!(stack.len(), 2);
+        assert!(
+            stack
+                .iter()
+                .map(|edits| estimated_history_bytes(edits))
+                .sum::<usize>()
+                <= limits.max_total_bytes
+        );
+
+        // 单步本身超过字节预算：硬上限直接清空而不是长期保留超大单步
+        let mut stack: Vec<Vec<Edit>> = vec![step.clone(), step];
+        let tight = HistoryLimits {
+            max_total_bytes: step_bytes.saturating_sub(1),
+            ..limits
+        };
+        trim_history_with_limits(&mut stack, &tight);
+        assert!(stack.is_empty());
+    }
+
+    #[test]
+    fn oversized_transaction_clears_history_but_keeps_document_changes() {
+        let mut doc = Document::new();
+        let layer = doc.default_layer();
+        let id = doc
+            .transact(|tx| tx.add_entity(Geometry::Point(Point2::new(1.0, 2.0)), layer))
+            .unwrap();
+        assert_eq!(doc.undo_depth(), 1);
+
+        let entity = doc.entity(id).unwrap().clone();
+        let edits = vec![Edit::EntityChanged {
+            id,
+            before: entity.clone(),
+            after: entity,
+        }];
+        let edit_limited = HistoryLimits {
+            max_transaction_edits: 0,
+            ..HISTORY_LIMITS
+        };
+        assert!(transaction_exceeds_history_limits(&edits, &edit_limited));
+        let change = doc.finish_edit_with_limits(edits.clone(), edit_limited);
+        assert_eq!(change.source, ChangeSource::Edit);
+        assert_eq!(doc.undo_depth(), 0);
+        assert_eq!(doc.redo_depth(), 0);
+        assert!(!doc.can_undo());
+        // 文档仍保留修改结果
+        assert!(doc.entity(id).is_some());
+
+        // 字节超限同样触发不记录历史策略
+        let byte_limited = HistoryLimits {
+            max_total_bytes: 1,
+            ..HISTORY_LIMITS
+        };
+        assert!(transaction_exceeds_history_limits(&edits, &byte_limited));
+        doc.finish_edit_with_limits(edits, byte_limited);
+        assert_eq!(doc.undo_depth(), 0);
+        assert_eq!(doc.redo_depth(), 0);
     }
 }
