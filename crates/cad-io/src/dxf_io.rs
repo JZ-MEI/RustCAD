@@ -329,7 +329,7 @@ fn decode_dxf_bytes(bytes: &[u8]) -> (String, Vec<String>) {
 
 fn normalize_vec3(x: f64, y: f64, z: f64) -> Option<(f64, f64, f64)> {
     let len = (x * x + y * y + z * z).sqrt();
-    (len.is_finite() && len > 1e-12).then(|| (x / len, y / len, z / len))
+    (len.is_finite() && len > 1e-12).then_some((x / len, y / len, z / len))
 }
 
 fn cross3(a: (f64, f64, f64), b: (f64, f64, f64)) -> (f64, f64, f64) {

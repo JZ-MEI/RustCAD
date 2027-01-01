@@ -3150,7 +3150,11 @@ impl CadApp {
                         component
                     })
                     .collect();
-                changed.then(|| (definition.persistent_id(), components))
+                if changed {
+                    Some((definition.persistent_id(), components))
+                } else {
+                    None
+                }
             })
             .collect();
         if entity_updates.is_empty() && block_updates.is_empty() {

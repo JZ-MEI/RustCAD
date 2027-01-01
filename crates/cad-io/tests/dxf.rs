@@ -438,7 +438,7 @@ fn imports_block_attribute_definitions_and_values() {
         .entities()
         .find_map(|(_, e)| {
             matches!(e.geometry(), cad_core::Geometry::Block(_))
-                .then(|| imported.document.flatten_geometry(e.geometry()))
+                .then_some(imported.document.flatten_geometry(e.geometry()))
         })
         .unwrap();
     let attr_text = flattened

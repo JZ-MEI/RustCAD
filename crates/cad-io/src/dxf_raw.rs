@@ -97,7 +97,7 @@ impl RawEntityRecord {
     pub fn point(&self, x_code: i32) -> Option<Point2> {
         let x = self.f64(x_code)?;
         let y = self.f64(x_code + 10)?;
-        (x.is_finite() && y.is_finite()).then(|| pt(x, y))
+        (x.is_finite() && y.is_finite()).then_some(pt(x, y))
     }
 
     /// 解析 MLEADER 原始组码：提取各引线折线（`304 LEADER_LINE{` … `305 }`）与文字内容。
@@ -197,7 +197,7 @@ impl RawEntityRecord {
 
     pub fn table_block_name(&self) -> Option<String> {
         let name = self.first(2)?.trim();
-        (!name.is_empty()).then(|| name.to_string())
+        (!name.is_empty()).then_some(name.to_string())
     }
 
     /// 解析 HATCH 实体的图案、角度与边界环（已完成 bulge / 圆弧边的离散化）。
@@ -537,7 +537,7 @@ fn data_i32(data: &[(i32, String)], code: i32) -> Option<i32> {
 fn data_point(data: &[(i32, String)], x_code: i32) -> Option<Point2> {
     let x = data_f64(data, x_code)?;
     let y = data_f64(data, x_code + 10)?;
-    (x.is_finite() && y.is_finite()).then(|| pt(x, y))
+    (x.is_finite() && y.is_finite()).then_some(pt(x, y))
 }
 
 fn sample_edge(kind: EdgeKind, data: &[(i32, String)]) -> Vec<Point2> {
