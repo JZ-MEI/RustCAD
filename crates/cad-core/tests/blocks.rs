@@ -49,16 +49,40 @@ fn block_definition_insert_flatten_pick_snap_undo() {
         .unwrap_err();
     assert_eq!(dup, DocumentError::DuplicateBlockName("b1".to_string()));
 
-    // 嵌套块被拒绝
+    // 嵌套块被支持：块定义可包含块参照，展开时递归解析
     let nested = Geometry::Block(BlockRef {
         block: block_uuid,
         transform: Transform2::identity(),
         attributes: Vec::new(),
     });
-    let nested_err = doc
+    let nested_uuid = doc
         .transact(|tx| tx.add_block_definition("Nested", pt(0.0, 0.0), vec![component(nested)]))
-        .unwrap_err();
-    assert!(matches!(nested_err, DocumentError::InvalidBlock(_)));
+        .unwrap();
+    let nested_insert = doc
+        .transact(|tx| {
+            tx.add_entity(
+                Geometry::Block(BlockRef {
+                    block: nested_uuid,
+                    transform: Transform2::translation(pt(200.0, 0.0) - pt(0.0, 0.0)),
+                    attributes: Vec::new(),
+                }),
+                default,
+            )
+        })
+        .unwrap();
+    let nested_flat = doc.flatten_geometry(doc.entity(nested_insert).unwrap().geometry());
+    assert_eq!(nested_flat.len(), 1);
+    match &nested_flat[0] {
+        Geometry::Line(segment) => {
+            assert!((segment.start.x - 200.0).abs() < 1e-9);
+            assert!((segment.end.x - 210.0).abs() < 1e-9);
+        }
+        other => panic!("unexpected nested geometry: {other:?}"),
+    }
+    // 撤销嵌套块插入与定义，保持后续块数量断言不变
+    doc.undo().unwrap();
+    doc.undo().unwrap();
+    assert_eq!(doc.block_count(), 1);
 
     // 插入块参照（平移 100）
     let insert = doc

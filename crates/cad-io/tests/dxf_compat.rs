@@ -2,12 +2,14 @@
 //!
 //! 样例位于 `tests/fixtures/dxf/`，覆盖主流 CAD 常见输出特征：
 //! - `ac1009_r12_basic.dxf`：R12 / AC1009 基础实体、图层、线型
-//! - `ac1015_lwpolyline_mtext.dxf`：R2000 / AC1015 LWPOLYLINE（含 bulge）、MTEXT 格式码、实体样式与线宽
+//! - `ac1015_lwpolyline_mtext.dxf`：R2000 / AC1015 LWPOLYLINE（含 bulge 离散）、MTEXT 格式码、实体样式与线宽
 //! - `blocks_attdef_attrib.dxf`：块定义、ATTDEF 属性定义、INSERT 与 ATTRIB 属性值
-//! - `unsupported_hatch_dimension_ellipse.dxf`：当前不支持的 HATCH / DIMENSION / ELLIPSE（必须告警而非静默丢失）
+//! - `hatch_dimension_ellipse.dxf`：HATCH（SOLID）/ DIMENSION / ELLIPSE 导入回归
+//! - `gbk_text.dxf`：旧代码页（ANSI_936/GBK）中文与 `%%c` 控制码解码
+//! - `mleader_acad_table.dxf`：MLEADER 与 ACAD_TABLE（内嵌显示块）导入
 
 use cad_core::{Color, Geometry, LineType};
-use cad_io::{export_dxf_string, import_dxf_str};
+use cad_io::{export_dxf_string, import_dxf_bytes, import_dxf_str};
 
 fn close(a: f64, b: f64) -> bool {
     (a - b).abs() <= 1e-6 * (1.0 + a.abs().max(b.abs()))
@@ -81,11 +83,8 @@ fn fixture_ac1015_lwpolyline_mtext_and_styles_import() {
     let doc = &imported.document;
     assert_eq!(doc.entity_count(), 3);
     assert!(
-        imported
-            .warnings
-            .iter()
-            .any(|warning| warning.contains("bulge")),
-        "bulge should be reported: {:?}",
+        imported.warnings.is_empty(),
+        "unexpected warnings: {:?}",
         imported.warnings
     );
     let walls = doc.layer(doc.layer_by_name("WALLS").unwrap()).unwrap();
@@ -101,7 +100,8 @@ fn fixture_ac1015_lwpolyline_mtext_and_styles_import() {
             Geometry::Polyline(polyline) => {
                 saw_polyline = true;
                 assert!(polyline.closed);
-                assert_eq!(polyline.point_count(), 4);
+                // bulge 圆弧段已离散为多段线折点
+                assert!(polyline.point_count() > 4);
             }
             Geometry::Text(text) if text.content == "Hello\nWorld" => {
                 saw_mtext = true;
@@ -147,35 +147,58 @@ fn fixture_blocks_attdef_attrib_imports() {
 }
 
 #[test]
-fn fixture_unsupported_entities_warn_and_keep_supported_ones() {
-    let dxf = include_str!("fixtures/dxf/unsupported_hatch_dimension_ellipse.dxf");
+fn fixture_hatch_dimension_ellipse_import() {
+    let dxf = include_str!("fixtures/dxf/hatch_dimension_ellipse.dxf");
     let imported = import_dxf_str(dxf).unwrap();
     assert_eq!(
         imported.document.entity_count(),
-        1,
-        "only LINE should be imported"
+        4,
+        "LINE / HATCH / DIMENSION / ELLIPSE should all be imported; warnings: {:?}",
+        imported.warnings
     );
-    let joined = imported.warnings.join("\n");
-    assert!(joined.contains("HATCH"), "{joined}");
-    assert!(joined.contains("DIMENSION"), "{joined}");
-    // ELLIPSE 当前归入“其他实体”告警；兼容性矩阵中明确列为不支持
     assert!(
-        joined.contains("其他实体") || joined.contains("ELLIPSE"),
-        "{joined}"
+        imported.warnings.is_empty(),
+        "unexpected warnings: {:?}",
+        imported.warnings
     );
+    let mut line = 0;
+    let mut hatch = 0;
+    let mut dimension = 0;
+    let mut ellipse = 0;
+    for (_, entity) in imported.document.entities() {
+        match entity.geometry() {
+            Geometry::Line(_) => line += 1,
+            Geometry::Hatch(_) => hatch += 1,
+            Geometry::Dimension(_) => dimension += 1,
+            Geometry::Ellipse(_) => ellipse += 1,
+            other => panic!("unexpected geometry: {other:?}"),
+        }
+    }
+    assert_eq!((line, hatch, dimension, ellipse), (1, 1, 1, 1));
 }
 
 #[test]
-fn fixture_insert_edge_cases_warn_clearly() {
+fn fixture_insert_edge_cases_import() {
     let dxf = include_str!("fixtures/dxf/insert_edge_cases.dxf");
     let imported = import_dxf_str(dxf).unwrap();
     let joined = imported.warnings.join("\n");
-    assert!(joined.contains("嵌套 INSERT"), "{joined}");
-    assert!(joined.contains("非等比缩放"), "{joined}");
+    // 嵌套 INSERT 与非等比缩放已支持，不再告警
+    assert!(!joined.contains("嵌套 INSERT"), "{joined}");
+    assert!(!joined.contains("非等比缩放"), "{joined}");
     assert!(joined.contains("缺少块定义"), "{joined}");
     assert!(joined.contains("外部参照"), "{joined}");
-    assert!(joined.contains("不在支持范围"), "{joined}");
-    // 正常 NESTED 块的普通 LINE 组件仍应被导入为一个块参照；非等比/缺失块不产生实体
+    assert!(joined.contains("ZIGZAG"), "{joined}");
+    let definition = imported
+        .document
+        .block_by_name("NESTED")
+        .expect("nested block definition");
+    assert!(
+        definition
+            .components()
+            .iter()
+            .any(|component| matches!(component.geometry, Geometry::Block(_)))
+    );
+    // 顶层 NESTED 块参照保留为块；非等比 BASE 被烘焙为展开的 LINE 实体
     let blocks: Vec<_> = imported
         .document
         .entities()
@@ -185,12 +208,33 @@ fn fixture_insert_edge_cases_warn_clearly() {
         })
         .collect();
     assert_eq!(blocks.len(), 1);
-    // 外部参照块不应创建块定义
-    assert!(imported.document.block_by_name("XREFB").is_none());
+    let baked_line = imported
+        .document
+        .entities()
+        .find_map(|(_, entity)| match entity.geometry() {
+            Geometry::Line(segment) if (segment.start.x - 50.0).abs() < 1e-6 => Some(*segment),
+            _ => None,
+        })
+        .expect("non-uniform insert should bake BASE line at x=50..60");
+    assert!((baked_line.end.x - 60.0).abs() < 1e-6);
+    // 外部参照未解析时创建占位块与 XrefRecord，供应用内重新绑定
+    let placeholder = imported
+        .document
+        .block_by_name("XREFB")
+        .expect("placeholder xref block");
+    assert!(!placeholder.components().is_empty());
+    assert!(
+        imported
+            .document
+            .xrefs()
+            .iter()
+            .any(|record| record.name == "XREFB")
+    );
+    assert!(joined.contains("占位块"), "{joined}");
 }
 
 #[test]
-fn export_matrix_flattens_complex_geometry_to_r12_primitives() {
+fn export_matrix_flattens_complex_geometry_to_primitives() {
     let mut doc = cad_core::Document::new();
     let layer = doc.default_layer();
     doc.transact(|tx| {
@@ -235,22 +279,94 @@ fn export_matrix_flattens_complex_geometry_to_r12_primitives() {
     })
     .unwrap();
     let export = export_dxf_string(&doc);
-    assert!(export.text.contains("AC1009"));
+    assert!(export.text.contains("AC1015"));
     assert!(export.text.contains("TEXT"));
-    assert!(export.text.contains("POLYLINE"));
-    assert!(export.text.contains("LINE"));
-    // R12 导出为平面图元，不写出 ELLIPSE/SPLINE/HATCH 实体
-    assert!(!export.text.contains("\r\nELLIPSE\r\n"));
-    assert!(!export.text.contains("\r\nSPLINE\r\n"));
-    assert!(!export.text.contains("\r\nHATCH\r\n"));
+    // 原生写出 ELLIPSE / SPLINE / HATCH 与完整表结构
+    assert!(export.text.contains("ELLIPSE"));
+    assert!(export.text.contains("SPLINE"));
+    assert!(export.text.contains("HATCH"));
+    assert!(export.text.contains("DIMSTYLE"));
+    assert!(export.text.contains("STYLE"));
+    assert!(export.text.contains("VPORT"));
+    assert!(export.text.contains("APPID"));
+    assert!(export.text.contains("OBJECTS"));
     let reimported = import_dxf_str(&export.text).unwrap();
-    assert!(reimported.document.entity_count() > 0);
     assert!(
-        !reimported
-            .warnings
-            .iter()
-            .any(|warning| warning.contains("HATCH") || warning.contains("ELLIPSE")),
-        "flattened export should import cleanly: {:?}",
+        reimported.warnings.is_empty(),
+        "native export should import cleanly: {:?}",
         reimported.warnings
     );
+    let mut ellipse = 0;
+    let mut spline = 0;
+    let mut hatch = 0;
+    let mut text = 0;
+    for (_, entity) in reimported.document.entities() {
+        match entity.geometry() {
+            Geometry::Ellipse(_) => ellipse += 1,
+            Geometry::Spline(_) => spline += 1,
+            Geometry::Hatch(_) => hatch += 1,
+            Geometry::Text(_) => text += 1,
+            _ => {}
+        }
+    }
+    assert_eq!((ellipse, spline, hatch, text), (1, 1, 1, 1));
+}
+
+#[test]
+fn fixture_gbk_text_decodes_legacy_code_page() {
+    let imported = import_dxf_bytes(include_bytes!("fixtures/dxf/gbk_text.dxf")).unwrap();
+    assert!(
+        imported
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("GBK")),
+        "warnings: {:?}",
+        imported.warnings
+    );
+    let mut texts: Vec<String> = imported
+        .document
+        .entities()
+        .filter_map(|(_, entity)| match entity.geometry() {
+            Geometry::Text(text) => Some(text.content.clone()),
+            _ => None,
+        })
+        .collect();
+    texts.sort();
+    assert_eq!(texts, vec!["中文标注", "直径Ø100"]);
+}
+
+#[test]
+fn fixture_mleader_and_acad_table_import() {
+    let imported = import_dxf_str(include_str!("fixtures/dxf/mleader_acad_table.dxf")).unwrap();
+    assert!(
+        imported.warnings.is_empty(),
+        "warnings: {:?}",
+        imported.warnings
+    );
+    let mut leaders = 0;
+    let mut texts = 0;
+    let mut table_blocks = 0;
+    for (_, entity) in imported.document.entities() {
+        match entity.geometry() {
+            Geometry::Leader(leader) => {
+                leaders += 1;
+                assert_eq!(leader.points.len(), 3);
+            }
+            Geometry::Text(text) => {
+                texts += 1;
+                assert_eq!(text.content, "Hello\nWorld");
+            }
+            Geometry::Block(_) => {
+                table_blocks += 1;
+                let flattened = imported.document.flatten_geometry(entity.geometry());
+                assert!(
+                    flattened
+                        .iter()
+                        .any(|geometry| matches!(geometry, Geometry::Line(_)))
+                );
+            }
+            other => panic!("unexpected entity: {other:?}"),
+        }
+    }
+    assert_eq!((leaders, texts, table_blocks), (1, 1, 1));
 }

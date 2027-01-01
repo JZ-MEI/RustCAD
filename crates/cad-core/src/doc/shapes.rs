@@ -174,9 +174,7 @@ impl Leader {
                 "leader arrow size must be non-negative",
             ));
         }
-        if self.text.trim().is_empty() {
-            return Err(DocumentError::InvalidAnnotation("leader text is empty"));
-        }
+        // 允许空文字：DXF LEADER 通常不携带文字，注释由关联的 MTEXT 单独导入。
         Ok(())
     }
 
@@ -592,6 +590,16 @@ impl Hatch {
         Ok(())
     }
 
+    /// 是否为实心填充（约定图案名为 `SOLID`，渲染器按多边形填充绘制）。
+    pub fn is_solid_fill(&self) -> bool {
+        self.pattern.trim().eq_ignore_ascii_case("SOLID")
+    }
+
+    /// 参与填充/挖孔的孤岛（按孤岛模式筛选；Outer 模式忽略嵌套在其它孤岛内的孤岛）。
+    pub fn active_islands(&self) -> Vec<&[Point2]> {
+        self.effective_islands()
+    }
+
     /// 根据孤岛模式筛选参与挖孔的孤岛（Outer 模式忽略嵌套在其它孤岛内的孤岛）。
     fn effective_islands(&self) -> Vec<&[Point2]> {
         if self.island_mode == IslandMode::Ignore {
@@ -624,6 +632,10 @@ impl Hatch {
 
     pub fn segments(&self) -> Vec<Segment> {
         let pattern = self.pattern.trim();
+        if self.is_solid_fill() {
+            // 实心填充由渲染器 / PDF 按多边形面填充，不生成填充线
+            return Vec::new();
+        }
         if !pattern.is_empty() {
             if let Some(families) = pattern_families(pattern, self.angle, self.spacing) {
                 let mut out = Vec::new();

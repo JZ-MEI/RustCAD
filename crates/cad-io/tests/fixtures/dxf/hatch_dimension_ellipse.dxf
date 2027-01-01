@@ -61,7 +61,7 @@ SOLID
 91
 1
 92
-1
+3
 72
 0
 73
@@ -118,6 +118,14 @@ DIMENSION
 
 3
 STANDARD
+13
+0
+23
+0
+14
+10
+24
+0
 100
 AcDbDimension
 100

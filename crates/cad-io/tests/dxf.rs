@@ -37,7 +37,7 @@ fn aci_color_mapping_basics() {
 }
 
 #[test]
-fn roundtrip_document_through_r12_dxf() {
+fn roundtrip_document_through_r2000_dxf() {
     let mut doc = Document::new();
     let default = doc.default_layer();
     let (walls, furniture, notes) = doc
@@ -97,7 +97,7 @@ fn roundtrip_document_through_r12_dxf() {
     .unwrap();
 
     let export = export_dxf_string(&doc);
-    assert!(export.text.contains("AC1009"));
+    assert!(export.text.contains("AC1015"));
     assert!(export.text.contains("ENTITIES"));
     assert!(export.text.contains("POLYLINE"));
     assert!(export.text.contains("EOF"));
@@ -109,7 +109,7 @@ fn roundtrip_document_through_r12_dxf() {
     assert_eq!(imported_doc.entity_count(), doc.entity_count());
     assert_eq!(imported_doc.layer_count(), doc.layer_count());
 
-    // 图层属性（R12 不含线宽，导入后为默认 0.5mm）
+    // 图层属性（颜色 / 线型 / 可见性往返一致）
     for (_, original) in doc.layers() {
         let id = imported_doc.layer_by_name(original.name()).unwrap();
         let layer = imported_doc.layer(id).unwrap();
@@ -307,7 +307,9 @@ fn text_and_dimension_export_as_dxf_primitives_and_text_reimports() {
     let export = export_dxf_string(&doc);
     assert!(export.text.contains("TEXT"));
     assert!(export.text.contains("RustCAD 0.8"));
-    assert!(export.text.contains("LINE"));
+    assert!(export.text.contains("DIMENSION"));
+    assert!(export.text.contains("DIMSTYLE"));
+    assert!(export.text.contains("STYLE"));
     let imported = import_dxf_str(&export.text).unwrap();
     assert!(
         !imported.warnings.iter().any(|w| w.contains("TEXT")),
@@ -323,16 +325,16 @@ fn text_and_dimension_export_as_dxf_primitives_and_text_reimports() {
         })
         .collect();
     assert!(texts.iter().any(|t| t.content == "RustCAD 0.8"));
-    assert!(texts.iter().any(|t| t.content == "100.00"));
-    let line_count = imported
+    let dimension = imported
         .document
         .entities()
-        .filter(|(_, e)| matches!(e.geometry(), Geometry::Line(_)))
-        .count();
-    assert!(
-        line_count >= 3,
-        "dimension lines exploded to LINE entities, got {line_count}"
-    );
+        .find_map(|(_, e)| match e.geometry() {
+            Geometry::Dimension(dimension) => Some(dimension.clone()),
+            _ => None,
+        })
+        .expect("native DIMENSION should be reimported");
+    assert!((dimension.value() - 100.0).abs() < 1e-6);
+    assert!((dimension.style.text_height - 10.0).abs() < 1e-6);
     // 导入后的文档通过事务继续编辑
     let mut imported_doc = imported.document;
     imported_doc

@@ -92,7 +92,7 @@ impl Edit {
             Edit::LayerAdded { id, .. } => doc.raw_put_layer(*id, None),
             Edit::LayerRemoved { id, layer } => doc.raw_put_layer(*id, Some(layer.clone())),
             Edit::LayerChanged { id, before, .. } => doc.raw_put_layer(*id, Some(before.clone())),
-            Edit::BlockAdded { .. } => {}
+            Edit::BlockAdded { block } => doc.raw_put_block(block.persistent_id, None),
             Edit::BlockRemoved { block } => {
                 doc.raw_put_block(block.persistent_id, Some(block.clone()))
             }
@@ -442,6 +442,37 @@ impl<'a> Transaction<'a> {
         self.doc.raw_put_block(uuid, Some(definition.clone()));
         self.edits.push(Edit::BlockAdded { block: definition });
         Ok(uuid)
+    }
+
+    /// 以指定的持久化 ID 新增块定义（用于 DXF 嵌套块 / 外部参照的两阶段构建）。
+    pub fn add_block_definition_with_uuid(
+        &mut self,
+        uuid: Uuid,
+        name: impl Into<String>,
+        base_point: crate::geom::Point2,
+        components: Vec<BlockComponent>,
+        attributes: Vec<AttributeDefinition>,
+    ) -> Result<(), DocumentError> {
+        let name = name.into().trim().to_string();
+        if name.is_empty() {
+            return Err(DocumentError::EmptyBlockName);
+        }
+        if self.doc.blocks.contains_key(&uuid) {
+            return Err(DocumentError::DuplicatePersistentId(uuid));
+        }
+        if self
+            .doc
+            .blocks
+            .values()
+            .any(|block| block.name.eq_ignore_ascii_case(&name))
+        {
+            return Err(DocumentError::DuplicateBlockName(name));
+        }
+        let definition =
+            BlockDefinition::new_with_id(uuid, name, base_point, components, attributes)?;
+        self.doc.raw_put_block(uuid, Some(definition.clone()));
+        self.edits.push(Edit::BlockAdded { block: definition });
+        Ok(())
     }
 
     /// 替换块定义的属性定义列表（保留块 UUID、名称、基点与组件）。

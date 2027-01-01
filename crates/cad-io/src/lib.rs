@@ -6,14 +6,16 @@
 //! DXF 导入导出将在 0.7.0 加入本 crate。
 
 mod dxf_io;
+mod dxf_raw;
 mod error;
 mod manifest;
 mod migration;
 mod native;
 
 pub use dxf_io::{
-    DXF_IMPORT_MAX_BYTES, DxfExport, DxfHandleMap, DxfImport, aci_to_rgb, export_dxf_file,
-    export_dxf_string, import_dxf_bytes, import_dxf_file, import_dxf_str, rgb_to_aci,
+    DXF_IMPORT_MAX_BYTES, DxfExport, DxfExportOptions, DxfHandleMap, DxfImport, XrefPathMode,
+    aci_to_rgb, export_dxf_file, export_dxf_file_with_options, export_dxf_string,
+    export_dxf_string_with_options, import_dxf_bytes, import_dxf_file, import_dxf_str, rgb_to_aci,
 };
 pub use error::IoError;
 pub use manifest::{

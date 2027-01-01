@@ -142,6 +142,16 @@ impl BlockDefinition {
         components: Vec<BlockComponent>,
         attributes: Vec<AttributeDefinition>,
     ) -> Result<Self, DocumentError> {
+        Self::new_with_id(Uuid::now_v7(), name, base_point, components, attributes)
+    }
+
+    pub(crate) fn new_with_id(
+        persistent_id: Uuid,
+        name: String,
+        base_point: Point2,
+        components: Vec<BlockComponent>,
+        attributes: Vec<AttributeDefinition>,
+    ) -> Result<Self, DocumentError> {
         validate_block_base(base_point)?;
         validate_block_components(&components)?;
         validate_attribute_definitions(&attributes)?;
@@ -151,7 +161,7 @@ impl BlockDefinition {
             ));
         }
         Ok(Self {
-            persistent_id: Uuid::now_v7(),
+            persistent_id,
             name,
             base_point,
             components,
@@ -241,11 +251,8 @@ pub(crate) fn validate_block_components(
     components: &[BlockComponent],
 ) -> Result<(), DocumentError> {
     for component in components {
-        if matches!(component.geometry, Geometry::Block(_)) {
-            return Err(DocumentError::InvalidBlock(
-                "nested blocks are not supported",
-            ));
-        }
+        // 嵌套块参照（Geometry::Block）允许作为组件；展开时由 Document 的深度上限
+        // 与相似变换校验防护循环引用。
         component.geometry.validate()?;
         if let Some(lineweight) = component.style.lineweight {
             if !is_valid_lineweight(lineweight) {

@@ -17,6 +17,7 @@ tracing.workspace = true
 uuid.workspace = true
 zip.workspace = true
 dxf.workspace = true
+encoding_rs = "0.8"
 
 [dev-dependencies]
 insta.workspace = true
