@@ -2,12 +2,15 @@
 
 use super::entity::Geometry;
 use crate::geom::{
-    Aabb, Arc, Circle, Point2, Polyline, Segment, Transform2, Vector2, cross, distance, dot, pt,
+    Aabb, Arc, Circle, Ellipse, Point2, Polyline, Segment, Transform2, Vector2, cross, distance,
+    dot, pt,
 };
 use std::f64::consts::TAU;
 
 const EPS: f64 = 1e-9;
 const PARAM_EPS: f64 = 1e-7;
+const ELLIPSE_OFFSET_MAX_DEPTH: u32 = 12;
+const ELLIPSE_OFFSET_MAX_POINTS: usize = 8192;
 
 fn left_normal(seg: &Segment) -> Option<Vector2> {
     let dir = seg.direction()?;
@@ -71,22 +74,7 @@ pub fn offset_geometry(
         Geometry::Polyline(polyline) => {
             offset_polyline(polyline, offset_distance, side).map(Geometry::Polyline)
         }
-        Geometry::Ellipse(ellipse) => {
-            let inside = ellipse.contains_point(side);
-            let delta = if inside {
-                -offset_distance
-            } else {
-                offset_distance
-            };
-            let rx = ellipse.rx() + delta;
-            let ry = ellipse.ry() + delta;
-            if rx <= EPS || ry <= EPS {
-                return None;
-            }
-            crate::geom::Ellipse::new(ellipse.center(), rx, ry, ellipse.rotation())
-                .ok()
-                .map(Geometry::Ellipse)
-        }
+        Geometry::Ellipse(ellipse) => offset_ellipse(ellipse, offset_distance, side),
         Geometry::Text(_)
         | Geometry::Dimension(_)
         | Geometry::Block(_)
@@ -96,6 +84,106 @@ pub fn offset_geometry(
         | Geometry::Table(_)
         | Geometry::Hatch(_)
         | Geometry::Image(_) => None,
+    }
+}
+
+/// 椭圆等距偏移：沿椭圆法线方向按真实法向距离采样，再以自适应弦高容差生成闭合多段线。
+///
+/// 椭圆偏移曲线一般不是椭圆（仅长/短轴端点处法向距离等于半轴增量），因此不再简单
+/// 修改 `rx`/`ry`。向内偏移距离达到最小曲率半径 `min(rx,ry)^2 / max(rx,ry)` 时，
+/// 内偏移会出现尖点/自交，无法用简单闭合曲线表示，返回 `None`。
+fn offset_ellipse(ellipse: &Ellipse, offset_distance: f64, side: Point2) -> Option<Geometry> {
+    let inside = ellipse.contains_point(side);
+    let (rx, ry) = (ellipse.rx(), ellipse.ry());
+    let minor = rx.min(ry);
+    let major = rx.max(ry);
+    let min_curvature_radius = minor * minor / major;
+    if inside && offset_distance >= min_curvature_radius * (1.0 - 1e-9) {
+        return None;
+    }
+    let signed = if inside {
+        -offset_distance
+    } else {
+        offset_distance
+    };
+    let center = ellipse.center();
+    let (sin_r, cos_r) = ellipse.rotation().sin_cos();
+    let offset_point = |t: f64| -> Point2 {
+        let (sin_t, cos_t) = t.sin_cos();
+        // 参数点 (rx cos t, ry sin t) 的外法线方向 ∝ (ry cos t, rx sin t)
+        let denom = ((ry * cos_t).powi(2) + (rx * sin_t).powi(2)).sqrt();
+        let nx = ry * cos_t / denom;
+        let ny = rx * sin_t / denom;
+        let lx = rx * cos_t + signed * nx;
+        let ly = ry * sin_t + signed * ny;
+        pt(
+            center.x + cos_r * lx - sin_r * ly,
+            center.y + sin_r * lx + cos_r * ly,
+        )
+    };
+    let scale = major.max(offset_distance).max(1.0);
+    let tolerance = (scale * 1e-4).max(1e-7);
+    const INITIAL_SEGMENTS: usize = 32;
+    let mut points: Vec<Point2> = Vec::new();
+    let first = offset_point(0.0);
+    points.push(first);
+    let mut prev_t = 0.0;
+    let mut prev_p = first;
+    for index in 1..=INITIAL_SEGMENTS {
+        let t1 = TAU * index as f64 / INITIAL_SEGMENTS as f64;
+        let p1 = offset_point(t1);
+        emit_ellipse_offset_points(
+            &offset_point,
+            tolerance,
+            prev_t,
+            t1,
+            prev_p,
+            p1,
+            0,
+            &mut points,
+        );
+        if points.len() < ELLIPSE_OFFSET_MAX_POINTS {
+            points.push(p1);
+        }
+        prev_t = t1;
+        prev_p = p1;
+    }
+    if points.len() > 3 {
+        let last = *points.last().unwrap_or(&first);
+        if distance(first, last) <= tolerance && (last.x != first.x || last.y != first.y) {
+            points.pop();
+        }
+    }
+    if points.len() < 3 {
+        return None;
+    }
+    Some(Geometry::Polyline(Polyline::new(points, true)))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn emit_ellipse_offset_points<F: Fn(f64) -> Point2>(
+    curve: &F,
+    tolerance: f64,
+    t0: f64,
+    t1: f64,
+    p0: Point2,
+    p1: Point2,
+    depth: u32,
+    points: &mut Vec<Point2>,
+) {
+    if depth >= ELLIPSE_OFFSET_MAX_DEPTH || points.len() >= ELLIPSE_OFFSET_MAX_POINTS {
+        return;
+    }
+    let tm = 0.5 * (t0 + t1);
+    let pm = curve(tm);
+    let deviation = Segment::new(p0, p1).distance_to_point(pm);
+    if deviation > tolerance {
+        let next_depth = depth + 1;
+        emit_ellipse_offset_points(curve, tolerance, t0, tm, p0, pm, next_depth, points);
+        if points.len() < ELLIPSE_OFFSET_MAX_POINTS {
+            points.push(pm);
+        }
+        emit_ellipse_offset_points(curve, tolerance, tm, t1, pm, p1, next_depth, points);
     }
 }
 

@@ -2,8 +2,8 @@
 
 use cad_core::{
     Dimension, DimensionKind, DimensionStyle, Document, DocumentError, Ellipse, EntityStyle,
-    Geometry, Leader, LeaderStyle, OrdinateAxis, Spline, TableStyle, TextStyle, Transform2,
-    chamfer_lines, fillet_lines, offset_geometry, pt,
+    Geometry, Leader, LeaderStyle, OrdinateAxis, Point2, Spline, TableStyle, TextStyle, Transform2,
+    chamfer_lines, distance, fillet_lines, offset_geometry, pt,
 };
 
 #[test]
@@ -27,11 +27,52 @@ fn ellipse_geometry_validate_transform_and_roundtrip() {
     let grip_moved = geometry.move_grip(0, pt(5.0, 5.0)).unwrap();
     assert!(matches!(grip_moved, Geometry::Ellipse(_)));
 
-    // 偏移椭圆的圆整支持
+    // 椭圆偏移：按真实等距法向曲线采样为闭合多段线，而非简单增加半轴
+    let approx_ellipse_distance = |target: Ellipse, p: Point2| -> f64 {
+        (0..4096)
+            .map(|i| distance(target.point_at(i as f64 / 4096.0), p))
+            .fold(f64::INFINITY, f64::min)
+    };
     let offset = offset_geometry(&geometry, 1.0, pt(100.0, 100.0)).unwrap();
     match offset {
-        Geometry::Ellipse(e) => assert!((e.rx() - 7.0).abs() < 1e-9 && (e.ry() - 4.0).abs() < 1e-9),
-        _ => panic!("expected ellipse"),
+        Geometry::Polyline(poly) => {
+            assert!(poly.closed);
+            assert!(poly.points.len() > 32);
+            for &point in &poly.points {
+                let d = approx_ellipse_distance(ellipse, point);
+                assert!((d - 1.0).abs() < 2e-3, "offset point distance {d}");
+            }
+        }
+        other => panic!("expected offset polyline, got {other:?}"),
+    }
+    // 向内偏移 1 同样满足等距
+    let inner = offset_geometry(&geometry, 1.0, pt(1.0, 2.0)).unwrap();
+    match inner {
+        Geometry::Polyline(poly) => {
+            assert!(poly.closed);
+            for &point in &poly.points {
+                let d = approx_ellipse_distance(ellipse, point);
+                assert!((d - 1.0).abs() < 2e-3, "inner offset point distance {d}");
+                assert!(ellipse.contains_point(point));
+            }
+        }
+        other => panic!("expected inner offset polyline, got {other:?}"),
+    }
+    // 向内偏移超过最小曲率半径时无法保持简单等距曲线
+    assert!(offset_geometry(&geometry, 3.0, pt(1.0, 2.0)).is_none());
+    // 旋转 + 平移后的椭圆偏移
+    let rotated = Ellipse::new(pt(5.0, -2.0), 10.0, 5.0, 0.7).unwrap();
+    let rotated_geometry = Geometry::Ellipse(rotated);
+    let outer = offset_geometry(&rotated_geometry, 1.5, pt(100.0, 100.0)).unwrap();
+    match outer {
+        Geometry::Polyline(poly) => {
+            assert!(poly.closed);
+            for &point in &poly.points {
+                let d = approx_ellipse_distance(rotated, point);
+                assert!((d - 1.5).abs() < 2e-3, "rotated offset distance {d}");
+            }
+        }
+        other => panic!("expected rotated offset polyline, got {other:?}"),
     }
 }
 
