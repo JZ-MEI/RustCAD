@@ -394,7 +394,7 @@ mod linux {
 
     const SECRET_TOOL: &str = "secret-tool";
 
-    fn attrs<'a>(account: &'a str) -> [&'a str; 4] {
+    fn attrs(account: &str) -> [&str; 4] {
         ["service", SERVICE, "account", account]
     }
 
@@ -446,9 +446,7 @@ mod linux {
         let out = child
             .wait_with_output()
             .map_err(|error| format!("等待 secret-tool 失败：{error}"))?;
-        if let Err(error) = write_result {
-            return Err(error);
-        }
+        write_result?;
         if out.status.success() {
             Ok(())
         } else {
