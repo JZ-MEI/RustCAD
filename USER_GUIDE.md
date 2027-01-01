@@ -186,6 +186,7 @@ English version: [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 - **行为**：命令历史上限、自动保存开关/间隔/方式/恢复目录、Toast 提示、保存备份、滚轮缩放方向/强度。
 - **AI 助手**：管理多个 OpenAI 兼容模型（Base URL / API Key / 模型名称），支持查询模型列表并选择当前模型。
 - **MCP 服务**：启用/关闭 MCP 服务、端口、Bearer Token、端点/Header/客户端配置复制、重置 Token、状态查看。
+- **凭据安全**：MCP Token 与 AI API Key 不再明文写入 `settings.ini`，优先保存到系统安全存储（Windows Credential Manager / macOS Keychain / Linux Secret Service；Linux 无 Secret Service 时回退到权限受限的 `~/.rustcad/credentials.json`）。旧版 `settings.ini` 中的明文凭据会在首次启动时自动迁移并清理。`settings.ini` 采用原子写入（Unix 权限 0600）；GUI 启动 `cad-mcp` 时通过继承管道传递令牌，不出现在进程命令行参数中。
 
 ## 7. AI 助手
 

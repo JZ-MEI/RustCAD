@@ -10,7 +10,7 @@ User guide: [USER_GUIDE-EN.md](USER_GUIDE-EN.md) (English) · [USER_GUIDE.md](US
 ### Drawing & Editing
 - Entities: line, polyline, rectangle, circle, arc, ellipse, point, text, spline, block reference (with ATTDEF definitions and ATTRIB values), raster image reference, PDF underlay (multi-page selection/opacity/missing-file notice), hatch (built-in pattern library and island detection), table, dimension, leader, revision cloud
 - Editing: move, copy, rotate, scale, mirror, offset, trim, extend, break, stretch, fillet, chamfer, rectangular/polar array, explode, match properties, delete, clear, undo/redo with transactional history
-- Selection & aids: pick, window/crossing box selection, select all, grip editing; endpoint/midpoint/center/intersection object snap, grid snap, ortho, polar tracking, dynamic input
+- Selection & aids: pick, window/crossing box selection, select all, grip editing; endpoint/midpoint/center/intersection/quadrant object snap, grid snap, ortho, polar tracking, dynamic input
 - Command line: type anywhere outside input fields to enter the command line, coordinate parsing (`x,y`, `@dx,dy`, `distance<angle`, single value), command history (F2), repeat last command with Space/Enter
 - Right-click canvas context menu: finish/cancel command, cut/copy/paste/delete, select all, zoom fit, repeat last command
 
@@ -194,7 +194,8 @@ User guide: [USER_GUIDE-EN.md](USER_GUIDE-EN.md) (English) · [USER_GUIDE.md](US
 - `ui.rs`: title bar, Ribbon, side panels, dialogs, status bar, and other UI
 - `tabs.rs`: multi-document tab state and open/switch/close/save-on-exit logic
 - `agent.rs`: built-in AI assistant (OpenAI-compatible client, tools, panel UI)
-- `settings.rs`: global settings persistence (Windows `%APPDATA%/RustCAD/settings.ini`; Linux `~/.rustcad/settings.ini`)
+- `settings.rs`: global settings persistence (Windows `%APPDATA%/RustCAD/settings.ini`; Linux `~/.rustcad/settings.ini`; atomic write with 0600 permissions on Unix)
+- `credential.rs`: OS secure credential storage for MCP token / AI API keys (Windows Credential Manager, macOS Keychain, Linux Secret Service, with a restricted local-file fallback)
 - `print/mod.rs`, `print/win.rs`: print page setup, preview cache, PDF output (single-page and multi-page layouts), and native Windows printing
 - `mcp/mod.rs`, `mcp/service.rs`, `mcp/bridge.rs`: `cad-mcp` child process management and local GUI bridge
 - `sys_monitor.rs`: system and current-process resource sampling (native Windows APIs / Linux `/proc` + `statvfs`)

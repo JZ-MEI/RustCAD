@@ -11,7 +11,7 @@ English docs: [README-EN.md](README-EN.md) · [USER_GUIDE-EN.md](USER_GUIDE-EN.m
 ### 绘图与编辑
 - 图元：直线、多段线、矩形、圆、圆弧、椭圆、点、文字、样条曲线、块参照（含属性定义 ATTDEF / 属性值 ATTRIB）、光栅图像参照、PDF 底图（多页页码/透明度/缺失提示）、图案填充（内置图案库与孤岛检测）、表格、标注、引线、修订云
 - 编辑：移动、复制、旋转、缩放、镜像、偏移、修剪、延伸、打断、拉伸、圆角、倒角、矩形/环形阵列、分解、特性匹配、删除、清空、撤销/重做（事务历史）
-- 选择与辅助：点选、窗选/交叉框选、全选、夹点编辑；端点/中点/圆心/交点对象捕捉、栅格捕捉、正交、极轴追踪、动态输入
+- 选择与辅助：点选、窗选/交叉框选、全选、夹点编辑；端点/中点/圆心/交点/象限对象捕捉、栅格捕捉、正交、极轴追踪、动态输入
 - 命令行：任意非输入区域直接键入进入命令、坐标解析（`x,y`、`@dx,dy`、`距离<角度`、单数值）、命令历史（F2）、空格/回车重复上一命令
 - 右键上下文菜单：结束/取消命令、剪切/复制/粘贴/删除、全选、缩放适配、重复上一命令
 
@@ -195,7 +195,8 @@ English docs: [README-EN.md](README-EN.md) · [USER_GUIDE-EN.md](USER_GUIDE-EN.m
 - `ui.rs`：标题栏、Ribbon、左右面板、对话框、状态栏等界面
 - `tabs.rs`：多文档标签页状态及切换/关闭/退出保存
 - `agent.rs`：内置 AI 助手（OpenAI 兼容客户端、工具与面板 UI）
-- `settings.rs`：全局设置持久化（Windows `%APPDATA%/RustCAD/settings.ini`，Linux `~/.rustcad/settings.ini`）
+- `settings.rs`：全局设置持久化（Windows `%APPDATA%/RustCAD/settings.ini`，Linux `~/.rustcad/settings.ini`；原子写入、Unix 权限 0600）
+- `credential.rs`：系统安全凭据存储（MCP Token / AI API Key：Windows Credential Manager、macOS Keychain、Linux Secret Service，不可用时回退受限本地文件）
 - `print/mod.rs`、`print/win.rs`：打印页面设置、预览缓存、PDF（单页与按布局多页）输出与 Windows 原生打印
 - `mcp/mod.rs`、`mcp/service.rs`、`mcp/bridge.rs`：cad-mcp 子进程托管与 GUI 本地桥接
 - `sys_monitor.rs`：系统与当前进程资源采样（Windows 原生 API / Linux `/proc` + `statvfs`）

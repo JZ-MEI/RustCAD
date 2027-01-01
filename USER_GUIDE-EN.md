@@ -186,6 +186,7 @@ Pages:
 - **Behavior**: command history limit, autosave toggle/interval/mode/recovery folder, toast notifications, backup on save, wheel zoom direction/strength.
 - **AI Assistant**: manage multiple OpenAI-compatible models (Base URL / API Key / model name), query available models and choose the active model.
 - **MCP Service**: enable/disable MCP service, port, Bearer Token, endpoint/Header/client config copy, reset Token, status.
+- **Credential security**: the MCP token and AI API keys are no longer written in plaintext to `settings.ini`. They are stored in the OS secure store (Windows Credential Manager / macOS Keychain / Linux Secret Service, falling back to a restricted `~/.rustcad/credentials.json` when Secret Service is unavailable). Plaintext credentials from older `settings.ini` files are migrated and removed on first launch. `settings.ini` is written atomically (0600 on Unix), and the GUI passes the token to `cad-mcp` over an inherited pipe so it never appears in process command-line arguments.
 
 ## 7. AI Assistant
 
