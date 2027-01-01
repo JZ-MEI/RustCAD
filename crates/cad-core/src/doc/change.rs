@@ -2,6 +2,7 @@ use super::entity::EntityId;
 use super::layer::LayerId;
 use super::transaction::Edit;
 use std::fmt;
+use uuid::Uuid;
 
 /// 文档修订号：每次提交非空事务、撤销或重做后递增。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
@@ -90,6 +91,10 @@ pub struct ChangeSet {
     pub source: ChangeSource,
     pub entities: Vec<EntityChange>,
     pub layers: Vec<LayerChange>,
+    /// 发生变化（新增/删除/修改）的块定义 UUID（用于场景按块引用定向失效）。
+    pub blocks: Vec<Uuid>,
+    /// 文档元数据（样式、当前文字/标注样式等）是否发生变化。
+    pub meta_changed: bool,
 }
 
 impl ChangeSet {
@@ -97,6 +102,8 @@ impl ChangeSet {
     pub(crate) fn from_edits(revision: Revision, source: ChangeSource, edits: &[Edit]) -> Self {
         let mut entities: Vec<EntityChange> = Vec::new();
         let mut layers: Vec<LayerChange> = Vec::new();
+        let mut blocks: Vec<Uuid> = Vec::new();
+        let mut meta_changed = false;
         for edit in edits {
             match edit {
                 Edit::EntityAdded { id, .. } => {
@@ -111,10 +118,16 @@ impl ChangeSet {
                 Edit::LayerAdded { id, .. } => push_layer(&mut layers, LayerChange::Added(*id)),
                 Edit::LayerRemoved { id, .. } => push_layer(&mut layers, LayerChange::Removed(*id)),
                 Edit::LayerChanged { id, .. } => push_layer(&mut layers, LayerChange::Updated(*id)),
-                Edit::BlockAdded { .. }
-                | Edit::BlockRemoved { .. }
-                | Edit::BlockChanged { .. }
-                | Edit::MetaChanged { .. } => {}
+                Edit::BlockAdded { block } => {
+                    push_block(&mut blocks, block.persistent_id());
+                }
+                Edit::BlockRemoved { block } => {
+                    push_block(&mut blocks, block.persistent_id());
+                }
+                Edit::BlockChanged { after, .. } => {
+                    push_block(&mut blocks, after.persistent_id());
+                }
+                Edit::MetaChanged { .. } => meta_changed = true,
             }
         }
         Self {
@@ -122,6 +135,8 @@ impl ChangeSet {
             source,
             entities,
             layers,
+            blocks,
+            meta_changed,
         }
     }
 
@@ -136,7 +151,16 @@ impl ChangeSet {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.entities.is_empty() && self.layers.is_empty()
+        self.entities.is_empty()
+            && self.layers.is_empty()
+            && self.blocks.is_empty()
+            && !self.meta_changed
+    }
+}
+
+fn push_block(list: &mut Vec<Uuid>, id: Uuid) {
+    if !list.contains(&id) {
+        list.push(id);
     }
 }
 
