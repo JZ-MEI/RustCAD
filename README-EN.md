@@ -5,6 +5,21 @@ RustCAD is a lightweight 2D CAD desktop application written in Rust for Windows,
 User guide: [USER_GUIDE-EN.md](USER_GUIDE-EN.md) (English) · [USER_GUIDE.md](USER_GUIDE.md) (Chinese).  
 中文 README: [README.md](README.md).
 
+## 1.1.0 Release Notes
+
+RustCAD 1.1.0 is a DXF compatibility enhancement release. The frozen 1.0.0 guarantees for `.rcad` v11 and MCP v1.0 remain unchanged, with no data-format changes.
+
+### New
+- DXF import: HATCH (including SOLID fills, built-in patterns, islands and OCS/elevation), DIMENSION (linear/aligned/angular/radial/diameter/ordinate with DIMSTYLE), ELLIPSE / SPLINE, LEADER and MLEADER, IMAGE (relative path resolution), ACAD_TABLE (embedded display block), nested INSERT and non-uniform scale baking, XREF (`.dxf`/`.rcad` loading; missing or DWG references become placeholder blocks that can be rebound), text/dimension style tables, legacy code-page decoding (GBK/Big5/Shift-JIS, etc.), `$INSUNITS`, frozen/locked/transparency/true-color layers, and arbitrary-axis OCS transforms with elevation.
+- DXF export: complete R2000 table structure and handle graph (entity/table-entry owner handles 330, dynamic `$HANDSEED`, anonymous `*D` dimension display blocks, LAYER 290, STYLE/DIMSTYLE/VPORT/APPID/BLOCK_RECORD/OBJECTS), native ELLIPSE / SPLINE / HATCH / DIMENSION / MTEXT / LEADER / IMAGE (with IMAGEDEF), native XREF blocks with Preserve/Relative/Absolute path modes, and `\U+XXXX` escaping for non-ASCII text and symbol names.
+- External reference & image path management: one dialog lists external references and image references (including images inside block definitions and missing counts), with rebind and relocate actions.
+- SOLID fill rendering: SOLID hatches render as even-odd polygon fills on canvas, PDF, print preview and Windows GDI printing, using active-edge scanline triangulation cached in scene snapshots.
+- Import details: invisible entities (group 60=1) are skipped with a summary warning, TEXT uses the second alignment point (11/21), MTEXT converts attachment points to text center, LEADER-associated MTEXT is merged back, `$TEXTSTYLE`/`$DIMSTYLE` become current styles, and unknown code pages are reported.
+
+### Compatibility & upgrade notes
+- Fully compatible with 1.0.1; install 1.1.0 directly over it. Old `.rcad` files continue to migrate to v11 automatically.
+- Import behavior adjustments: invisible entities are skipped with a warning; LEADER-associated MTEXT is merged into `Leader.text`; non-ASCII layer/block/style names are read and written with `\U+XXXX` escapes.
+
 ## 1.0.1 Release Notes
 
 RustCAD 1.0.1 is a stability and cross-platform packaging update. The frozen 1.0.0 guarantees for `.rcad` v11 and MCP v1.0 remain unchanged, with no data-format changes.
@@ -38,6 +53,7 @@ RustCAD 1.0.0 is the first stable release: the core workflow, native project for
 - Layout/viewport editing and multi-page PDF export per layout; Publish PDF automatically emits all layouts when layouts exist.
 - Full text style rendering: font family on canvas/PDF/printing, width factor and oblique angle fully applied in PDF/printing.
 - Block attributes (ATTDEF / ATTRIB): editable definitions and instance values, block expansion rendering, and DXF block attribute import.
+- DXF engineering compatibility: HATCH (built-in pattern library and islands; SOLID fills render as real polygon fills on canvas/PDF/print), DIMENSION (linear/aligned/angular/radial/diameter/ordinate with DIMSTYLE), ELLIPSE / SPLINE, LEADER, IMAGE (relative path resolution and missing-file warnings), nested INSERT and non-uniform scale baking, basic XREF loading (`.dxf` / `.rcad`; missing or DWG references become placeholder blocks that can be rebound), MLEADER / ACAD_TABLE (embedded display block) import, legacy code-page decoding (GBK/Big5/Shift-JIS etc.), `$INSUNITS`, frozen/locked/transparency/true-color layers and arbitrary-axis OCS transforms (including elevation); export upgraded to native ELLIPSE / SPLINE / HATCH / DIMENSION (with anonymous `*D` display blocks) / MTEXT / LEADER / IMAGE (with IMAGEDEF) and the complete R2000 table set (entity owner handles 330, dynamic `$HANDSEED`, STYLE / DIMSTYLE / VPORT / APPID / BLOCK_RECORD / OBJECTS), with non-ASCII text and symbol names escaped as `\U+XXXX`.
 - Associative dimensions and named dimension styles (`DIMSTYLE`); dimensions update automatically when measured geometry changes.
 - PDF underlays: page selection, position/size/rotation/opacity, background rendering with missing/failure notices, embedding in PDF/printing.
 - HATCH pattern library (ANSI31/32/33/37/38, CROSS, NET, HONEYCOMB, TRIPLE, DIAGONAL, HORIZONTAL, VERTICAL) and island detection (Normal/Outer/Ignore).
@@ -50,7 +66,7 @@ RustCAD 1.0.0 is the first stable release: the core workflow, native project for
 - Windows installers are not code-signed yet and may trigger a SmartScreen warning; Linux packages are not repository-signed.
 
 ### Current Known Limitations
-- DXF import does not yet support HATCH, DIMENSION, ELLIPSE, SPLINE, LEADER, IMAGE, etc. (listed in import warnings); nested INSERT, non-uniform INSERT scaling and xrefs are skipped with warnings; export is an R12 subset without block references/attributes, lineweights or transparency; see the "DXF Compatibility Matrix" below.
+- DXF import: unknown HATCH patterns fall back to parallel lines; DIMENSION custom text overrides and DIMLFAC measurement scale are not preserved; ACAD_TABLE is restored via its embedded display block (not as an editable table); MLEADER extracts common leader/text structures; mesh/polyface POLYLINE, 3D/surface entities and unsupported underlays are still skipped with warnings. Export writes the complete R2000 table structure and native ELLIPSE/SPLINE/HATCH/DIMENSION/MTEXT/LEADER/IMAGE, while tables/PDF underlays/arc-length dimensions are still flattened into basic primitives; see the "DXF Compatibility Matrix".
 - Canvas text supports font family and oblique (approximated as italic); width factor only affects layout/centering, while exact horizontal scaling and arbitrary oblique angles are fully applied in PDF/printing.
 - Associative dimensions are created via endpoint/midpoint/center snaps; intersection snaps and continue dimensions are not associated yet; hatch patterns are a built-in library without custom `.pat` files or SOLID fills; PDF underlays do not support encrypted/password-protected PDFs yet; table cell merge/formulas are not supported.
 - Direct printing still fits model space to a single page; use "Export all layouts as multi-page PDF" or Publish PDF for multiple pages; manual save and MCP save remain synchronous for reliable results, and the Windows print dialog/GDI printing runs on the main thread.
@@ -77,8 +93,8 @@ RustCAD 1.0.0 is the first stable release: the core workflow, native project for
 
 ### Files & Data
 - Native `.rcad` project format (zip + manifest + binary geometry, with format versioning and migration)
-- DXF import: background thread + progress window + warning list; supports LINE / CIRCLE / ARC / LWPOLYLINE / POLYLINE / POINT / TEXT / MTEXT, block definitions and INSERT (with ATTDEF definitions, ATTRIB values and rectangular arrays); see the "DXF Compatibility Matrix" below for the full support scope; unsupported entities and INSERT variants are skipped with explicit warnings
-- DXF export: R12 ASCII subset
+- DXF import: background thread + progress window + warning list; supports LINE / CIRCLE / ARC / LWPOLYLINE (including bulge) / POLYLINE / POINT / TEXT / MTEXT, ELLIPSE / SPLINE, DIMENSION, LEADER, MLEADER, HATCH (including SOLID), ACAD_TABLE (embedded display block), IMAGE (relative path resolution), block definitions and INSERT (ATTDEF/ATTRIB, nested INSERT, non-uniform scale baking, rectangular arrays), XREF (`.dxf` / `.rcad`, placeholder block + manual rebind), text/dimension style tables, legacy code-page decoding, `$INSUNITS`, frozen/locked layers and OCS transforms; see the "DXF Compatibility Matrix" below for the full support scope
+- DXF export: R2000 (AC1015) ASCII subset with complete tables (VPORT / LTYPE / LAYER / STYLE / VIEW / UCS / APPID / DIMSTYLE / BLOCK_RECORD / OBJECTS), native ELLIPSE / SPLINE / HATCH / DIMENSION / MTEXT / LEADER / IMAGE (with IMAGEDEF), block definitions / INSERT / ATTDEF / ATTRIB, lineweight, transparency and true color
 - Recent files list (up to 8 entries)
 - Autosave and crash recovery: fixed-folder (separate recovery copies) and overwrite-source modes, custom recovery directory, multi-file recovery/delete-ignore on startup; autosave writes on a background thread without blocking editing
 - Multi-document tabs: new/open/switch/close, unsaved dot indicator, close confirmation, saving named dirty tabs on exit
@@ -117,7 +133,7 @@ RustCAD 1.0.0 is the first stable release: the core workflow, native project for
 - Linux adaptations for system monitoring, MCP child-process lifecycle and printing via CUPS
 
 ### Additional Known Limitations
-- DXF import does not yet support HATCH, DIMENSION, ELLIPSE, SPLINE, LEADER, IMAGE, etc. (listed in import warnings); nested INSERT, non-uniform INSERT scaling and xrefs are skipped with warnings; export is an R12 subset without block references/attributes, lineweights or transparency; see the "DXF Compatibility Matrix"
+- DXF import: unknown HATCH patterns fall back to parallel lines; DIMENSION custom text overrides and DIMLFAC measurement scale are not preserved; ACAD_TABLE is restored via its embedded display block (not as an editable table); MLEADER extracts common leader/text structures; mesh/polyface POLYLINE, 3D/surface entities and unsupported underlays are still skipped with warnings. Export writes the complete R2000 table structure and native ELLIPSE/SPLINE/HATCH/DIMENSION/MTEXT/LEADER/IMAGE, while tables/PDF underlays/arc-length dimensions are still flattened into basic primitives; see the "DXF Compatibility Matrix".
 - Canvas text supports font family and oblique (approximated as italic); width factor only affects layout/centering, while exact horizontal scaling and arbitrary oblique angles are applied in PDF/printing
 - Associative dimensions are created via endpoint/midpoint/center snaps; intersection snaps and continue dimensions are not associated yet; hatch patterns are a built-in library of common line patterns without custom `.pat` files or SOLID fills; PDF underlays use a pure-Rust renderer and do not support encrypted/password-protected PDFs yet; table cell merge/formulas are not supported
 - Direct printing still fits model space to a single page; use "Export all layouts as multi-page PDF" or Publish PDF for multiple pages
@@ -129,7 +145,7 @@ RustCAD 1.0.0 is the first stable release: the core workflow, native project for
 - **Language / Toolchain**: Rust 1.85+ (edition 2024)
 - **GUI**: eframe / egui 0.32; entities are rendered by a custom `eframe::wgpu` line pipeline (screen-space quad expansion, floating origin)
 - **Geometry & Documents**: `f64` geometry, slotmap + UUID v7, transactional undo/redo, rstar spatial index, proptest property tests
-- **IO**: native `.rcad` format (zip + manifest + postcard), DXF import (`dxf` crate), and a custom R12 DXF exporter
+- **IO**: native `.rcad` format (zip + manifest + postcard), DXF import (`dxf` crate plus raw group-code scanning for HATCH/DIMENSION/MLEADER/ACAD_TABLE/table extras, with legacy code-page decoding), and a custom full R2000 DXF exporter
 - **Text & PDF**: cosmic-text + glyphon on canvas, ttf-parser for converting Chinese PDF text to vector outlines, image for raster decoding/JPEG embedding
 - **AI / MCP**: built-in AI assistant supports OpenAI-compatible Chat Completions + tool calls; `cad-mcp` is a standalone binary (rmcp + tokio + axum, Streamable HTTP + Bearer Token)
 
@@ -194,40 +210,45 @@ RustCAD 1.0.0 is the first stable release: the core workflow, native project for
 
 ## DXF Compatibility Matrix
 
-> Regression fixtures live in `crates/cad-io/tests/fixtures/dxf/` and are verified by `cargo test -p cad-io --test dxf_compat`. They cover R12/AC1009, R2000/AC1015, LWPOLYLINE/MTEXT, blocks/ATTDEF/ATTRIB, unsupported entities and INSERT edge cases.
->
-> **1.0 decision**: DXF import will not add support for `HATCH`, `DIMENSION`, `ELLIPSE`, `SPLINE`, `LEADER`, `IMAGE`, etc. in 1.0; they are explicitly listed as unsupported in this matrix and reported as import warnings. Export remains an R12 subset that flattens complex entities into basic primitives. 1.x may prioritize `HATCH` / `DIMENSION` / `ELLIPSE` import and block/attribute export based on demand.
+> Regression fixtures live in `crates/cad-io/tests/fixtures/dxf/` and are verified by `cargo test -p cad-io --test dxf_compat`; `crates/cad-io/tests/dxf_features.rs` covers HATCH, DIMENSION, ELLIPSE/SPLINE/LEADER, IMAGE paths, nested/non-uniform INSERT, XREF, MLEADER/ACAD_TABLE, code pages, `$INSUNITS`/layer extras, OCS transforms and native R2000 export round-trips.
 
 ### Import Support
 
 | Category | Supported | Simplified / Notes | Unsupported (skipped with warning) |
 |---|---|---|---|
-| Basic geometry | `LINE`, `CIRCLE`, `ARC`, `POINT`, 2D `POLYLINE` | `LWPOLYLINE`: vertices and closed flag preserved; bulge arcs are imported as straight segments with a warning | Mesh/polyface `POLYLINE` |
-| Text | `TEXT` (single line), `MTEXT` (plain text, `\P` newlines, `\U+XXXX` escapes) | `MTEXT` font/color/height control codes are stripped; alignment, rotation and width styling are not imported | Legacy non-ASCII encodings (GBK/ANSI_936) may garble Chinese text; save as UTF-8 or use `\U+XXXX` escapes |
-| Blocks & attributes | `BLOCK`, uniform-scale `INSERT` (with rotation and rectangular arrays), `ATTDEF`, `ATTRIB` | Arrays over 100×100 or 2000 instances are truncated with a warning; block components only support similarity transforms | Nested `INSERT` inside a block, non-uniform scale `INSERT`, missing block definitions, external reference blocks, empty-tag attribute definitions |
-| Layers & styles | Layer name, ACI color, visibility, lock, common linetype names (`CONTINUOUS` / `DASHED` / `HIDDEN` / `CENTER` / `PHANTOM` / `DOT`, etc.), lineweight (code 370) | Unknown linetypes fall back to solid/by-layer with a warning; only ACI indexed colors are supported | Transparency, 24-bit true color, custom linetype patterns, dimension/text/table style tables |
-| Dimensions / annotations / hatches | — | — | `DIMENSION`, `HATCH` (reported as warnings; recreate in RustCAD), `MLEADER`, `ACAD_TABLE`, `IMAGE` |
-| Other entities | — | — | `ELLIPSE`, `SPLINE`, `LEADER`, `3DFACE`, `SOLID`, `REGION`, etc. are counted under the "other entities" warning |
-| File format | ASCII DXF text (common R12–R2018 syntax), tolerates BOM, `\r\r\n` and lone `\r` | Single file limit: 256 MiB | Binary DXF, DWG, encrypted/compressed archives |
+| Encoding & files | ASCII DXF (common R12–R2018 syntax), UTF-8; legacy code pages decoded per `$DWGCODEPAGE`: ANSI_936 (GBK), ANSI_950 (Big5), ANSI_932 (Shift-JIS), ANSI_949 (EUC-KR), Windows-125x | Single file limit 256 MiB; undeclared non-UTF-8 files fall back to GBK; undecodable bytes become replacement characters with a warning; `$INSUNITS` maps to the document length unit, `$LTSCALE` etc. are not applied | Binary DXF, DWG, encrypted/compressed archives |
+| Basic geometry | `LINE`, `CIRCLE`, `ARC`, `POINT`, 2D `POLYLINE`, `LWPOLYLINE` | Bulge arc segments tessellated into polyline vertices (about 15° steps); per-entity arbitrary-axis OCS→WCS 2D projection, Z/elevation flattened | Mesh/polyface `POLYLINE`, `3DFACE`, `REGION` and other 3D solids |
+| Curves | `ELLIPSE` (full ellipses stay `Ellipse`; partial ellipses become polylines), `SPLINE` (fit points preferred, otherwise NURBS sampling) | Partial ellipses sampled at about 5°; NURBS sampled points display as a spline | — |
+| Text | `TEXT` (single line, uses second alignment point for `72/73` justification), `MTEXT` (plain text, `\P` newlines, `\U+XXXX` and `%%c/%%d/%%p` codes, attachment point converted to text center), `STYLE` table, `LEADER`-associated `MTEXT` merged back into `Leader.text` | `MTEXT` formatting control codes stripped; per-entity rotation/width not bound to entities; unknown SHX fonts map to empty or common CJK families | Extremely rare legacy files without `$DWGCODEPAGE` (GBK fallback) |
+| Dimensions / leaders | `DIMENSION` (linear/rotated, aligned, 2-line angular, 3-point angular, radial, diameter, ordinate; reads `DIMSTYLE` DIMSCALE/DIMTXT/DIMASZ/DIMEXO/DIMEXE/DIMDEC), `LEADER`, `MLEADER` (common `CONTEXT_DATA`/`LEADER`/`LEADER_LINE` structure; multiple leaders split into Leader + text) | Rotated dimensions not horizontal/vertical/aligned become aligned with a warning; custom text overrides (group 1), DIMLFAC, tolerances/alternate units are not preserved; MLEADER extraction is best-effort and ignores arrow blocks/curved leader styles | Special/extended dimension types (e.g. arc-length dimensions skipped with warning) |
+| Hatches | `HATCH` (polyline / edge boundaries including arcs, elliptic arcs, spline edges, bulges and OCS; built-in pattern library; island modes Normal/Outer/Ignore); `SOLID` kept as `SOLID` pattern and rendered as even-odd polygon fill on canvas/PDF/print | Unknown patterns fall back to parallel lines with a warning; pattern dashes and gradient fills are not preserved | Custom `.pat` files, gradient fills |
+| Images | `IMAGE` + `IMAGEDEF`; relative paths resolved against the DXF directory to absolute paths; rotation/skew and fade→opacity; missing images can be relocated via "Relocate…" in the "External References & Image Paths" dialog | Clipping boundaries, brightness/contrast ignored; missing files keep the entity with a warning | Binary DXF embedded images, PDF/DWF/DGN underlays |
+| Tables | `ACAD_TABLE` restored through its embedded anonymous display block (e.g. `*T1`) as a block reference | Display graphics only; not imported as editable table cells | Tables without an embedded display block |
+| Blocks & attributes | `BLOCK`, nested `INSERT`, uniform/non-uniform scale (non-uniform baked), rotation, mirror, rectangular arrays, `ATTDEF`, `ATTRIB` | Arrays over 100×100 or 2000 instances truncated with a warning; nested depth limit 8; text/table/hatch approximated by average scale when baking non-uniform inserts | Missing block definitions, empty-tag attribute definitions |
+| External references | XREF blocks load `.dxf` / `.rcad` by relative path, create a block definition and `XrefRecord`; missing or `.dwg` references create a red placeholder block with caption text and keep the record for "Rebind…" in the "External References & Image Paths" dialog; export writes native XREF blocks (flags=4 + path) with Preserve/Relative/Absolute path modes | Maximum recursion depth 4; block components flattened | DWG content parsing (placeholder + manual bind to `.dxf`/`.rcad` only) |
+| Layers & styles | Layer name, ACI / true color (420), on/off, frozen (hidden), locked, transparency (440), common linetype names, lineweight (370); entity ACI/true color, linetype, lineweight, transparency (440); `STYLE` and `DIMSTYLE` tables saved into document styles | Unknown linetypes fall back to solid/by-layer with a warning; frozen layers treated as hidden | Custom linetype patterns, plot styles, annotation scales |
+| Other | — | Invisible entities (group 60=1) are skipped with a summary warning; `$TEXTSTYLE`/`$DIMSTYLE` map to current styles; anonymous `*D` dimension blocks are not imported as block definitions | `VIEWPORT`, `OLE2FRAME`, `3DSOLID`, `SURFACE`, `MESH`, `WIPEOUT`, `POINTCLOUD`, `PROXY`, etc. are skipped/counted in warnings |
 
-### Export Support (R12 / AC1009 ASCII subset)
+### Export Support (R2000 / AC1015 ASCII subset with complete table structure)
 
 | Entity | Export form | Notes |
 |---|---|---|
-| `LINE` / `CIRCLE` / `ARC` / `POLYLINE` / `POINT` / `TEXT` | Native R12 entities | `POLYLINE` uses `POLYLINE + VERTEX + SEQEND`; `TEXT` writes position/height/content only |
-| `ELLIPSE` / `SPLINE` | 96-segment / sampled `POLYLINE` | Curves are approximated |
-| `DIMENSION` / `LEADER` / `TABLE` / `HATCH` / `IMAGE` (including PDF underlays) | Expanded to `LINE` / `TEXT` | Drawing geometry is kept as primitives; associativity and semantics are not preserved; images export outlines only |
-| `BLOCK` references | Skipped | `BLOCKS` section is empty; block definitions, attributes and references are not exported |
-| Layers / styles | Layer name, ACI color, visibility (negative color index), lock flag, 4 built-in linetypes; entity color/linetype overrides | Lineweight, transparency, true color, text-style fonts and dimension styles are not exported |
-
-- **macOS**: `packaging/macos/build.sh` merges `x86_64-apple-darwin` and `aarch64-apple-darwin` builds with `lipo` into universal binaries and produces `RustCAD.app`, `RustCAD-<version>-macos-universal.zip` and `.dmg`; the app is ad-hoc signed and may need right-click Open or quarantine removal on first launch
+| `LINE` / `CIRCLE` / `ARC` / `LWPOLYLINE` / `POINT` / `TEXT` / `MTEXT` | Native R2000 entities | Single-line text writes `TEXT`; text containing newlines writes `MTEXT` (`\P` newlines, split into 3+1 groups above 200 chars); non-ASCII escaped as `\U+XXXX` |
+| `ELLIPSE` / `SPLINE` | Native `ELLIPSE` / `SPLINE` | Splines written as fit-point splines; partial ellipses kept as polylines |
+| `HATCH` | Native `HATCH` | Writes boundary/islands, pattern name, angle, spacing and pattern line definitions; `SOLID` writes a solid-fill (`70=1`) hatch |
+| `DIMENSION` | Native `DIMENSION` + anonymous `*D` display block + `DIMSTYLE` table | Linear/aligned/3-point angular/radial/diameter/ordinate; entity styles matched to existing or synthesized `DIMSTYLE` entries with common default fields; arc-length dimensions still flattened |
+| `BLOCK` references | Native `BLOCKS` + `INSERT` | Exports block definition components, `ATTDEF` definitions and `ATTRIB` values (including rotated/scaled/mirrored inserts); blocks referenced by `XrefRecord` are written as native XREF definitions (flags=4 + path) |
+| `LEADER` | Native `LEADER` + associated `MTEXT` | Writes vertices and text height; arrow size preserved via matching/synthesized `DIMSTYLE` entries; text is emitted as associated `MTEXT` (re-imports as a separate text entity) |
+| `IMAGE` (raster images) | Native `IMAGE` + `IMAGEDEF` / `ACAD_IMAGE_DICT` in `OBJECTS` | Writes insertion point, U/V vectors, pixel size (PNG/JPEG header probe, 1×1 fallback), fade→opacity; original path string preserved |
+| `TABLE` / PDF underlays / arc-length dimensions | Expanded to `LINE` / `ARC` / `TEXT` | Tables and arc-length dimensions have no native output; PDF underlay page numbers cannot be preserved by standard IMAGE, outlines only |
+| Tables | `HEADER` (with `$INSUNITS`/`$MEASUREMENT`/`$DWGCODEPAGE`/`$TEXTSTYLE`/`$DIMSTYLE`/dynamic `$HANDSEED`), `CLASSES`, `TABLES` (VPORT/LTYPE/LAYER/STYLE/VIEW/UCS/APPID/DIMSTYLE/BLOCK_RECORD with 330 owners, LAYER with 290 plot flag), `BLOCKS` (`*Model_Space`/`*Paper_Space`, user blocks, XREF blocks, anonymous `*D` dimension blocks), `ENTITIES`, `OBJECTS` (root dictionary + ACAD_GROUP + optional ACAD_IMAGE_DICT/IMAGEDEF) | Entities and block contents carry owner 330; layer/entity lineweight/transparency/true color; non-ASCII text, layer names, block names and style names escaped as `\U+XXXX`; native `DIMENSION` references its anonymous `*D` display block |
 
 ## Workspace Layout
 
 | Path | Responsibility |
 |---|---|
 | `crates/cad-core` | Geometry primitives, entities/annotations/blocks/tables/hatches, document model, transactions/undo, spatial index, object snapping, constraint solver |
-| `crates/cad-io` | Native `.rcad` read/write, manifest and version migration, DXF import (blocks/INSERT/MTEXT, etc.), R12 DXF export |
+| `crates/cad-io` | Native `.rcad` read/write, manifest and version migration, DXF import (HATCH/DIMENSION/MLEADER/tables/blocks/XREF/code pages/OCS, etc.), full R2000 DXF export |
 | `crates/cad-render` | wgpu line/grid/image rendering, scene snapshots, viewport culling, text layout cache, tessellation |
 | `crates/cad-app` | eframe desktop app: UI, commands, document tabs, autosave, AI assistant, MCP process management, system resource monitor, printing/PDF |
 | `crates/cad-mcp` | Standalone MCP service: Streamable HTTP `/mcp`, Bearer Token authentication, local GUI bridge, tool implementations |

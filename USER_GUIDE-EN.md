@@ -4,7 +4,7 @@ This guide is for users who use RustCAD for drafting, plotting, and AI/MCP workf
 
 中文版：[USER_GUIDE.md](USER_GUIDE.md).
 
-> Applies to RustCAD 1.0.1.
+> Applies to RustCAD 1.1.0.
 
 ## Feature Overview
 
@@ -12,30 +12,30 @@ This guide is for users who use RustCAD for drafting, plotting, and AI/MCP workf
 - **Selection & aids**: pick/box select/select all, grip editing, object snap, grid snap, ortho, polar tracking, dynamic input, command history
 - **Layers & properties**: left Layers panel (color/linetype/lineweight/transparency/visibility/lock), right Properties panel (geometry/style/multi-line text/table cell editing, block attribute values and definitions), text/dimension/leader/table style managers (`STYLE`/`DIMSTYLE`/`MLEADERSTYLE`/`TABLESTYLE`), parameters/constraint solving
 - **Annotations**: linear/aligned/angular/radial/diameter/arc-length/ordinate/continue dimensions (associative dimensions created on endpoint/midpoint/center snaps or by picking circles/arcs update automatically when geometry changes; association can be removed in Properties), leader, revision cloud, hatch, table
-- **Files & data**: native `.rcad` format, DXF import (block definitions/INSERT/attributes/MTEXT, etc.) and R12 export, recent files, multi-document tabs, autosave and recovery, close/exit confirmations
+- **Files & data**: native `.rcad` format, DXF import (HATCH/DIMENSION/ELLIPSE/SPLINE/LEADER/MLEADER/IMAGE/ACAD_TABLE, block definitions/nested INSERT/attributes/XREF, STYLE/DIMSTYLE, legacy code pages and OCS, etc.) and full R2000 export (native ELLIPSE/SPLINE/HATCH/DIMENSION, blocks/attributes/lineweight/transparency, complete table structure), recent files, multi-document tabs, autosave and recovery, close/exit confirmations
 - **Printing & output**: print preview, native Windows system printing (printer/copies), Linux CUPS printing, PDF export (Chinese text to outlines, embedded images), multi-page layout PDF export, PNG export
 - **UI & interaction**: multi-tab Ribbon, resizable left/right side panels, dark/light themes with multiple canvas presets, type-anywhere command entry, right-click menu, F2 command history, Space/Enter repeat last command, full shortcut set
 - **AI assistant**: OpenAI-compatible Chat Completions + tool calls, streaming output, multiple model profiles and query, confirmation for sensitive actions, stop/unread indicators
 - **MCP service**: GUI automatically starts/stops `cad-mcp`, Streamable HTTP + Bearer Token, real-time operations on the current canvas, 30 tools, port/token settings, conflict prompt and client config copy
 - **System resource monitor**: dedicated right-side panel showing system and current-process CPU, memory, disk, handles, and uptime
 - **Platforms**: Windows (installer/portable); Linux (tar.gz/deb/rpm, compatible with Debian 12+/Ubuntu 22.04+ and Rocky/RHEL 9 baselines; GUI runs on WSLg); macOS (universal Intel x86_64 + Apple Silicon arm64 app, macOS 11+)
-- **Current limitations**: DXF import does not yet support HATCH, DIMENSION, ELLIPSE, SPLINE, LEADER, IMAGE, etc. (listed in warnings; see the "DXF Compatibility Matrix" in the README); intersection snaps and continue dimensions are not associated yet; hatch uses a built-in library of common line patterns (custom `.pat` files and SOLID fills are not supported yet); encrypted/password-protected PDFs are not supported for underlays; on-canvas width factor only affects layout/centering (fully applied in PDF/printing) and oblique is approximated as italic; direct printing still fits model space to one page; manual save and MCP save run synchronously; Windows installers are not code-signed yet and may trigger SmartScreen; the macOS app is ad-hoc signed without Apple notarization and may require right-click Open on first launch; AppImage is optional and not produced by default.
+- **Current limitations**: DXF import approximates unknown HATCH patterns with parallel lines; DIMENSION custom text overrides and DIMLFAC are not preserved; ACAD_TABLE is restored through its embedded display block (cells are not editable); MLEADER extracts common leader/text structures; mesh/polyface POLYLINE and 3D entities are skipped with warnings (see the "DXF Compatibility Matrix" in the README); intersection snaps and continue dimensions are not associated yet; hatch uses a built-in library of common line patterns (custom `.pat` files are not supported; SOLID fills render as polygon fills); encrypted/password-protected PDFs are not supported for underlays; on-canvas width factor only affects layout/centering (fully applied in PDF/printing) and oblique is approximated as italic; direct printing still fits model space to one page; manual save and MCP save run synchronously; Windows installers are not code-signed yet and may trigger SmartScreen; the macOS app is ad-hoc signed without Apple notarization and may require right-click Open on first launch; AppImage is optional and not produced by default.
 
 ## 1. Installation & Startup
 
 ### Windows
-- Run `RustCAD-1.0.1-win64-setup.exe` and follow the wizard;
-- Or extract `RustCAD-1.0.1-win64-portable.zip` and double-click `RustCAD.exe`;
+- Run `RustCAD-1.1.0-win64-setup.exe` and follow the wizard;
+- Or extract `RustCAD-1.1.0-win64-portable.zip` and double-click `RustCAD.exe`;
 - System fonts are used on first launch; the MCP service is disabled by default and can be enabled in Settings.
 
 ### Linux
-- Debian/Ubuntu: `sudo apt install ./RustCAD-1.0.1-linux-amd64.deb`, then run `rustcad`; requires glibc ≥ 2.34 (Debian 12+ / Ubuntu 22.04+).
-- Fedora/RHEL/Rocky: `sudo dnf install ./RustCAD-1.0.1-linux-x86_64.rpm`, then run `rustcad`.
-- Portable tarball: extract `RustCAD-1.0.1-linux-x86_64.tar.gz` and run `./RustCAD` inside the directory (`cad-mcp` must be in the same directory).
+- Debian/Ubuntu: `sudo apt install ./RustCAD-1.1.0-linux-amd64.deb`, then run `rustcad`; requires glibc ≥ 2.34 (Debian 12+ / Ubuntu 22.04+).
+- Fedora/RHEL/Rocky: `sudo dnf install ./RustCAD-1.1.0-linux-x86_64.rpm`, then run `rustcad`.
+- Portable tarball: extract `RustCAD-1.1.0-linux-x86_64.tar.gz` and run `./RustCAD` inside the directory (`cad-mcp` must be in the same directory).
 - Linux printing requires CUPS with the `lp` command; installing `fonts-noto-cjk` is recommended for Chinese display.
 
 ### macOS
-- Download and extract `RustCAD-1.0.1-macos-universal.zip`, or drag `RustCAD.app` from the `.dmg` into Applications; supports both Intel (x86_64) and Apple Silicon (arm64), requiring macOS 11+.
+- Download and extract `RustCAD-1.1.0-macos-universal.zip`, or drag `RustCAD.app` from the `.dmg` into Applications; supports both Intel (x86_64) and Apple Silicon (arm64), requiring macOS 11+.
 - The app is ad-hoc signed without Apple Developer signing/notarization. If macOS reports an unidentified developer on first launch, right-click `RustCAD.app` and choose Open, or run:
   `xattr -dr com.apple.quarantine /Applications/RustCAD.app`
 - Settings and logs are stored in `~/.rustcad/`; printing uses the system `lp` (CUPS) command to print a temporary PDF.
@@ -153,9 +153,11 @@ During a command, type directly in the command line or dynamic input box:
 
 ### DXF Import / Export
 - File → Import DXF… or `DXFIN`: runs on a background thread with a progress window so the UI stays responsive; after import an "DXF Import Notes" dialog lists unsupported/simplified items.
-- Supported: LINE, CIRCLE, ARC, LWPOLYLINE, POLYLINE, POINT, TEXT, MTEXT, block definitions/INSERT (including ATTDEF definitions and ATTRIB values, expanded using definition position/visibility and instance values); HATCH, DIMENSION, ELLIPSE, SPLINE, LEADER, IMAGE, nested INSERT, non-uniform INSERT scaling and external references are skipped and listed in the import notes dialog.
-- See the "DXF Compatibility Matrix" in the project README for the full import/export matrix and regression fixtures; export is an R12 subset and does not include block references/attributes, lineweight or transparency.
-- File → Export DXF… or `DXFOUT`: exports an R12 ASCII DXF readable by other CAD tools.
+- Supported: LINE, CIRCLE, ARC, LWPOLYLINE (with bulge tessellation and OCS), POLYLINE, POINT, TEXT, MTEXT (including `\U+XXXX` / `%%c` codes), ELLIPSE, SPLINE, LEADER, MLEADER (common structures); DIMENSION (linear/aligned/angular/radial/diameter/ordinate, kept as dimension entities and reading DIMSTYLE); HATCH (built-in pattern library and islands; SOLID fills render as polygon fills on canvas/PDF/print); IMAGE + IMAGEDEF (relative path resolution, missing files reported); ACAD_TABLE (restored via embedded display block); block definitions/nested INSERT/non-uniform INSERT (baked into geometry)/ATTDEF/ATTRIB; XREF (loads `.dxf` / `.rcad` by relative path; missing or `.dwg` references show a red placeholder block and can be rebound with "Rebind…" in the External References dialog); text/dimension style tables saved into the document; legacy `$DWGCODEPAGE` decoding (GBK/Big5/Shift-JIS, etc.), `$INSUNITS`, frozen/locked layers, transparency and true color.
+- Mesh/polyface POLYLINE, 3D solids, unknown HATCH patterns, ACAD_TABLE without a display block, etc. are skipped or simplified and listed in the import notes dialog.
+- See the "DXF Compatibility Matrix" in the project README for the full import/export matrix and regression fixtures; export is an R2000 (AC1015) ASCII subset with the complete table structure (VPORT/LTYPE/LAYER/STYLE/VIEW/UCS/APPID/DIMSTYLE/BLOCK_RECORD/OBJECTS) and native ELLIPSE/SPLINE/HATCH/DIMENSION plus block definitions/INSERT/ATTDEF/ATTRIB, lineweight, transparency and true color; multi-line text is written as native MTEXT, leaders as native LEADER + associated MTEXT, and raster images as native IMAGE + IMAGEDEF; tables, PDF underlays and arc-length dimensions are still expanded to basic primitives.
+- File → Export DXF… or `DXFOUT`: exports a R2000 ASCII DXF readable by other CAD tools (non-ASCII text, layer names, block names and style names are written as `\U+XXXX` escapes); multi-line text is written as native `MTEXT`, leaders as native `LEADER` + associated `MTEXT`, and raster images as native `IMAGE` + `IMAGEDEF`; external references are written as native XREF blocks (relative paths are used when exporting to a file); dimensions are written as native `DIMENSION` with anonymous `*D` display blocks; entities/table entries carry owner handles and a dynamic `$HANDSEED`.
+- External References & Image Paths (`XREF` / `XR`): one dialog lists both external references and document image references; missing/unsupported references show a red placeholder block and can be fixed via "Rebind…"/"Relocate…" (updates all matching references); the image list includes images inside block definitions and shows missing counts.
 
 ### Image References
 - Insert → Attach Image (`IMAGEATTACH`) inserts PNG/JPEG references; position, size, rotation and opacity are adjustable.
@@ -242,7 +244,7 @@ Click the pulse icon on the far-right icon rail to view:
 - **MCP connection failed (ECONNREFUSED)**: ensure MCP Service is enabled and the port/token match the client configuration; if a port conflict dialog appears, change the port in Settings or close the process using it and retry.
 - **Nothing prints**: ensure a printer driver is installed (Windows) or CUPS + `lp` (Linux); check the page range in print preview first.
 - **Chinese shows as boxes / missing in PDF**: install Chinese system fonts (e.g. `fonts-noto-cjk`); PDF Chinese text is converted to outlines using system fonts.
-- **A DXF import notes dialog appears**: some entities (HATCH, DIMENSION, nested blocks, xrefs, etc.) were skipped or simplified; review the list and recreate them as needed.
+- **A DXF import notes dialog appears**: some entities (such as invisible entities, mesh POLYLINEs, unknown HATCH patterns, ACAD_TABLE without a display block, missing images/external references) were skipped or simplified; missing external references show a red placeholder block that can be rebound, and missing images can be relocated, from the "External References & Image Paths" dialog.
 - **How to clean recovery files**: choose ignore-and-delete in the startup recovery dialog, or restore each file and save it under a new name.
 - **PDF underlay shows "rendering in background" or "render failed"**: the first open renders the PDF page on a background thread and refreshes the canvas when done; if it fails, check whether the file is corrupt/encrypted or the page number is valid.
 - **Logs and crash diagnostics**: logs are stored at `%APPDATA%/RustCAD/logs/rustcad.log` (Linux: `~/.rustcad/logs/rustcad.log`); click "Open Log Folder" at the bottom of File → Settings. On crash, version, location and backtrace are appended to the log.

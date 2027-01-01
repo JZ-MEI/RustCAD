@@ -6,6 +6,21 @@ RustCAD 是一个使用 Rust 开发的轻量二维 CAD 桌面应用，支持 Win
 
 English docs: [README-EN.md](README-EN.md) · [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 
+## 1.1.0 更新说明
+
+RustCAD 1.1.0 为 DXF 兼容性增强版本；`.rcad` v11 与 MCP v1.0 的 1.0.0 冻结约定保持不变，无数据格式变更。
+
+### 新增
+- DXF 导入增强：HATCH（含 SOLID 实心填充、内置图案库、孤岛与 OCS 高程）、DIMENSION（线性/对齐/角度/半径/直径/坐标，读取 DIMSTYLE）、ELLIPSE / SPLINE、LEADER 与 MLEADER、IMAGE（相对路径解析）、ACAD_TABLE（内嵌显示块）、嵌套 INSERT 与非等比缩放烘焙、XREF（`.dxf`/`.rcad` 加载，缺失或 DWG 参照生成占位块并可重新绑定）、文字/标注样式表、旧代码页（GBK/Big5/Shift-JIS 等）解码、`$INSUNITS`、图层冻结/锁定/透明度/真彩色、任意轴 OCS 与高程变换。
+- DXF 导出增强：完整 R2000 表结构与句柄图（实体/表项 owner 句柄 330、动态 `$HANDSEED`、匿名 `*D` 标注显示块、LAYER 290、STYLE/DIMSTYLE/VPORT/APPID/BLOCK_RECORD/OBJECTS），原生 ELLIPSE / SPLINE / HATCH / DIMENSION / MTEXT / LEADER / IMAGE（含 IMAGEDEF），原生 XREF 块及保留/相对/绝对路径策略，非 ASCII 文字与符号名 `\U+XXXX` 转义。
+- 外部参照与图像路径管理：同一对话框列出外部参照与图像参照（含块内图像与缺失数量），支持重新绑定外部文件与重新定位图像。
+- 实心填充渲染：SOLID 填充在画布、PDF、打印预览与 Windows GDI 打印中按多边形（even-odd 孤岛）填充；采用活跃边扫描线三角化并在场景快照中缓存。
+- 导入细节：跳过不可见实体（组码 60=1）并告警、TEXT 按对齐点 11/21 定位、MTEXT 按附着点换算文字中心、LEADER 与关联 MTEXT 合并、`$TEXTSTYLE`/`$DIMSTYLE` 当前样式、未知代码页告警。
+
+### 兼容性与升级说明
+- 与 1.0.1 完全兼容，可直接安装 1.1.0 覆盖；旧 `.rcad` 文件继续自动迁移到 v11。
+- 导入行为细节调整：不可见实体跳过并汇总告警；LEADER 关联的 MTEXT 合并回 `Leader.text`；非 ASCII 图层名/块名/样式名采用 `\U+XXXX` 转义读写。
+
 ## 1.0.1 更新说明
 
 RustCAD 1.0.1 为稳定性与跨平台打包更新；`.rcad` v11 与 MCP v1.0 的 1.0.0 冻结约定保持不变，无数据格式变更。
@@ -39,6 +54,7 @@ RustCAD 1.0.0 是首个稳定版本：核心工作流、原生工程格式与 MC
 - 布局/视口编辑与按布局输出多页 PDF，发布 PDF 在存在布局时自动分页输出。
 - 文字样式完整渲染：字体族（画布/PDF/打印）、宽度因子与倾斜角（PDF/打印完整应用）。
 - 块属性（ATTDEF / ATTRIB）：属性定义与实例值编辑、块展开渲染、DXF 块属性导入。
+- DXF 工程兼容增强：HATCH（内置图案库与孤岛，SOLID 实心填充在画布/PDF/打印中按多边形渲染）、DIMENSION（线性/对齐/角度/半径/直径/坐标，读取 DIMSTYLE）、ELLIPSE / SPLINE、LEADER（含关联 MTEXT 合并）、IMAGE（相对路径解析、缺失路径重新定位）、嵌套 INSERT 与非等比缩放烘焙、XREF（`.dxf` / `.rcad` 加载，缺失或 DWG 占位块可重新绑定；原生 XREF 导出与相对/绝对路径策略）、MLEADER / ACAD_TABLE（内嵌显示块）导入、旧代码页（GBK/Big5/Shift-JIS 等）解码、`$INSUNITS`、图层冻结/锁定/透明度/真彩色、任意轴 OCS 变换（含高程）；导出升级为原生 ELLIPSE / SPLINE / HATCH / DIMENSION（含匿名 `*D` 显示块）/ MTEXT / LEADER / IMAGE（含 IMAGEDEF）+ 完整 R2000 表结构（含实体 owner 句柄 330、动态 `$HANDSEED`、STYLE / DIMSTYLE / VPORT / APPID / BLOCK_RECORD / OBJECTS），非 ASCII 文字与符号名统一 `\U+XXXX` 转义。
 - 关联标注与命名标注样式管理（`DIMSTYLE`），被标注几何修改后标注自动更新。
 - PDF 底图：页码切换、位置/尺寸/旋转/不透明度、后台线程渲染、缺失/失败提示与 PDF/打印嵌入。
 - HATCH 图案库（ANSI31/32/33/37/38、CROSS、NET、HONEYCOMB、TRIPLE、DIAGONAL、HORIZONTAL、VERTICAL）与孤岛检测（普通/外部/忽略）。
@@ -51,7 +67,7 @@ RustCAD 1.0.0 是首个稳定版本：核心工作流、原生工程格式与 MC
 - Windows 安装包尚未进行代码签名，安装时可能出现 SmartScreen 提示；Linux 安装包未做发行版仓库签名。
 
 ### 当前已知限制
-- DXF 导入暂不支持 HATCH、DIMENSION、ELLIPSE、SPLINE、LEADER、IMAGE 等实体（会在导入提示中列出）；嵌套 INSERT/非等比缩放 INSERT/外部参照会跳过并告警；导出为 R12 子集，不导出块引用/块属性与线宽透明度，详见下方「DXF 兼容性矩阵」。
+- DXF 导入中：未知 HATCH 图案按平行线近似，DIMENSION 自定义文字覆盖与 DIMLFAC 测量比例因子不保留，`ACAD_TABLE` 以内嵌显示块还原（不作为可编辑表格）、`MLEADER` 解析常用引线与文字结构；网格/多面体 `POLYLINE`、3D/曲面类与不支持的底图仍跳过并告警。导出为完整 R2000 表结构，ELLIPSE/SPLINE/HATCH/DIMENSION/MTEXT/LEADER/IMAGE 原生写出，表格/PDF 底图/弧长标注仍扁平化为基本图元，详见「DXF 兼容性矩阵」。
 - 画布文字支持字体族与倾斜（斜体近似），宽度因子仅参与排版/居中；字形水平缩放与任意倾斜角在 PDF/打印中完整生效。
 - 关联标注通过端点/中点/圆心捕捉建立，交点捕捉与连续标注暂不建立关联；填充图案为内置常用线型图案库，暂不支持自定义 `.pat` 文件与 SOLID 实体填充；PDF 底图依赖纯 Rust 渲染器，加密/密码保护 PDF 暂不支持；表格暂不支持合并单元格/公式。
 - 直接打印仍为模型空间单页自适应，多页布局请使用「按布局输出多页 PDF」或发布 PDF；手动保存与 MCP 保存为同步执行以确保结果可靠，Windows 系统打印对话框/GDI 打印在主线程执行。
@@ -78,8 +94,8 @@ RustCAD 1.0.0 是首个稳定版本：核心工作流、原生工程格式与 MC
 
 ### 文件与数据
 - 原生 `.rcad` 工程格式（zip + manifest + 二进制几何，带格式版本与迁移）
-- DXF 导入：后台线程 + 进度窗口 + 告警列表；支持 LINE / CIRCLE / ARC / LWPOLYLINE / POLYLINE / POINT / TEXT / MTEXT、块定义与 INSERT（含 ATTDEF 属性定义、ATTRIB 属性值与矩形阵列）；详细支持范围见下方「DXF 兼容性矩阵」，不支持的实体与 INSERT 变体会跳过并明确告警
-- DXF 导出：R12 ASCII 子集
+- DXF 导入：后台线程 + 进度窗口 + 告警列表；支持 LINE / CIRCLE / ARC / LWPOLYLINE（含 bulge）/ POLYLINE / POINT / TEXT / MTEXT、ELLIPSE / SPLINE、DIMENSION、LEADER、MLEADER、HATCH（含 SOLID）、ACAD_TABLE（内嵌显示块）、IMAGE（相对路径解析）、块定义与 INSERT（ATTDEF/ATTRIB、嵌套 INSERT、非等比缩放烘焙、矩形阵列）、XREF（`.dxf` / `.rcad`，占位块 + 手动重新绑定）、文字/标注样式表、旧代码页解码、`$INSUNITS`、冻结/锁定图层与 OCS 变换；详细支持范围见下方「DXF 兼容性矩阵」
+- DXF 导出：R2000（AC1015）ASCII 子集，完整表结构（VPORT / LTYPE / LAYER / STYLE / VIEW / UCS / APPID / DIMSTYLE / BLOCK_RECORD / OBJECTS），原生 ELLIPSE / SPLINE / HATCH / DIMENSION / MTEXT / LEADER / IMAGE（含 IMAGEDEF），块定义 / INSERT / ATTDEF / ATTRIB、线宽、透明度与真彩色
 - 最近打开列表（最多 8 条）
 - 自动保存与崩溃恢复：支持固定目录（独立恢复副本）与直接覆盖源文件两种模式、自定义恢复目录、启动时多文件恢复/忽略删除；自动保存在后台线程写入，不阻塞编辑
 - 多文档标签页：新建/打开/切换/关闭、未保存圆点、关闭确认、退出时保存已命名未保存标签页
@@ -118,7 +134,7 @@ RustCAD 1.0.0 是首个稳定版本：核心工作流、原生工程格式与 MC
 - 系统资源采样、MCP 子进程生命周期与打印均提供 Linux 适配（打印走 CUPS）
 
 ### 已知限制补充
-- DXF 导入暂不支持 HATCH、DIMENSION、ELLIPSE、SPLINE、LEADER、IMAGE 等实体（会在导入提示中列出）；嵌套 INSERT/非等比缩放 INSERT/外部参照会跳过并告警；导出为 R12 子集，不导出块引用/块属性与线宽透明度，详见「DXF 兼容性矩阵」
+- DXF 导入中：未知 HATCH 图案按平行线近似，DIMENSION 自定义文字覆盖与 DIMLFAC 测量比例因子不保留，`ACAD_TABLE` 以内嵌显示块还原（不作为可编辑表格）、`MLEADER` 解析常用引线与文字结构；网格/多面体 `POLYLINE`、3D/曲面类与不支持的底图仍跳过并告警。导出为完整 R2000 表结构，ELLIPSE/SPLINE/HATCH/DIMENSION/MTEXT/LEADER/IMAGE 原生写出，表格/PDF 底图/弧长标注仍扁平化为基本图元，详见「DXF 兼容性矩阵」。
 - 画布文字支持字体族与倾斜（斜体近似），宽度因子仅参与排版/居中，字形水平缩放与任意倾斜角在 PDF/打印中完整生效
 - 关联标注通过端点/中点/圆心捕捉建立，交点捕捉与连续标注暂不建立关联；填充图案为内置常用线型图案库，暂不支持自定义 `.pat` 文件与 SOLID 实体填充；PDF 底图依赖纯 Rust 渲染器，加密/密码保护 PDF 暂不支持；表格暂不支持合并单元格/公式
 - 直接打印仍为模型空间单页自适应；多页布局请通过“按布局输出多页 PDF”或发布 PDF 输出
@@ -130,7 +146,7 @@ RustCAD 1.0.0 是首个稳定版本：核心工作流、原生工程格式与 MC
 - **语言/工具链**：Rust 1.85+（edition 2024）
 - **GUI**：eframe / egui 0.32；实体绘制使用 `eframe::wgpu` 自定义线段管线（屏幕空间四边形扩宽、浮动原点）
 - **几何与文档**：`f64` 几何、slotmap + UUID v7、事务化 undo/redo、rstar 空间索引、proptest 属性测试
-- **IO**：`.rcad` 原生格式（zip + manifest + postcard）、DXF 导入（`dxf` crate）与自写 R12 导出
+- **IO**：`.rcad` 原生格式（zip + manifest + postcard）、DXF 导入（`dxf` crate + 原始组码扫描 HATCH/DIMENSION/MLEADER/ACAD_TABLE/表扩展，支持旧代码页解码）与自写完整 R2000 导出
 - **文字与 PDF**：cosmic-text + glyphon（画布）、ttf-parser（PDF 中文转曲）、image（图片解码/JPEG 嵌入）
 - **AI/MCP**：内置 AI 助手支持 OpenAI 兼容 Chat Completions + 工具调用；`cad-mcp` 为独立二进制（rmcp + tokio + axum，Streamable HTTP + Bearer Token）
 
@@ -195,40 +211,45 @@ RustCAD 1.0.0 是首个稳定版本：核心工作流、原生工程格式与 MC
 
 ## DXF 兼容性矩阵
 
-> 回归样本位于 `crates/cad-io/tests/fixtures/dxf/`，由 `cargo test -p cad-io --test dxf_compat` 强制校验。样本覆盖 R12/AC1009、R2000/AC1015、LWPOLYLINE/MTEXT、块/ATTDEF/ATTRIB 以及不支持实体/异常 INSERT 场景。
->
-> **1.0 决策**：DXF 导入不新增 `HATCH`、`DIMENSION`、`ELLIPSE`、`SPLINE`、`LEADER`、`IMAGE` 等实体支持，统一在兼容性矩阵中明确列为不支持并通过导入告警提示；导出继续使用 R12 子集并将复杂实体扁平化为基础图元。1.x 可按需求优先补充 `HATCH` / `DIMENSION` / `ELLIPSE` 导入与块/属性导出。
+> 回归样本位于 `crates/cad-io/tests/fixtures/dxf/`，由 `cargo test -p cad-io --test dxf_compat` 强制校验；`crates/cad-io/tests/dxf_features.rs` 覆盖 HATCH、DIMENSION、ELLIPSE/SPLINE/LEADER、IMAGE 路径、嵌套/非等比 INSERT、XREF、MLEADER/ACAD_TABLE、代码页、`$INSUNITS`/图层扩展、OCS 变换与原生 R2000 导出往返。
 
 ### 导入支持
 
 | 类别 | 支持 | 简化/需注意 | 不支持（跳过并告警） |
 |---|---|---|---|
-| 基本图元 | `LINE`、`CIRCLE`、`ARC`、`POINT`、`POLYLINE`（2D） | `LWPOLYLINE`：保留顶点与闭合标志，bulge 圆弧段按直线段处理并告警 | 网格/多面体 `POLYLINE` |
-| 文字 | `TEXT`（单行）、`MTEXT`（纯文本、`\P` 换行、`\U+XXXX` 转义） | `MTEXT` 字体/颜色/字高等格式控制码被剥离；对齐、旋转、字宽等文本样式不导入 | 非 ASCII 旧编码（GBK/ANSI_936）中文可能乱码，建议另存 UTF-8 或使用 `\U+XXXX` |
-| 块与属性 | `BLOCK`、普通等比 `INSERT`（含旋转、矩形阵列）、`ATTDEF`、`ATTRIB` | 阵列超过 100×100 或 2000 个实例会截断并告警；块内组件变换只支持相似变换 | 块内嵌套 `INSERT`、非等比缩放 `INSERT`、缺失块定义、外部参照块；空标签属性定义 |
-| 图层与样式 | 图层名、ACI 颜色、可见性、锁定、常见线型（`CONTINUOUS` / `DASHED` / `HIDDEN` / `CENTER` / `PHANTOM` / `DOT` 等按名称归类）、线宽（组码 370） | 未知线型回退为实线或随层并告警；仅支持 ACI 索引色 | 透明度、真彩色（24 位色）、自定义线型图案、标注样式/文字样式/表格样式表 |
-| 标注/注释/填充 | — | — | `DIMENSION`、`HATCH`（导入告警提示，可在 RustCAD 中重新创建）；`MLEADER`、`ACAD_TABLE`、`IMAGE` |
-| 其他实体 | — | — | `ELLIPSE`、`SPLINE`、`LEADER`、`3DFACE`、`SOLID`、`REGION` 等统一计入“其他实体”告警 |
-| 文件格式 | ASCII DXF 文本（R12～R2018 常见写法），容忍 BOM、`\r\r\n`、孤立 `\r` | 单个文件上限 256 MiB | 二进制 DXF、DWG、加密/压缩归档 |
+| 编码与文件 | ASCII DXF（R12～R2018 常见写法），UTF-8；按 `$DWGCODEPAGE` 解码 ANSI_936(GBK)/ANSI_950(Big5)/ANSI_932(Shift-JIS)/ANSI_949(EUC-KR)/Windows-125x 旧代码页 | 单个文件上限 256 MiB；未声明的非 UTF-8 文件按 GBK 回退；含无法识别字节时替换为占位符并告警；`$INSUNITS` 映射为文档长度单位，`$LTSCALE` 等未应用 | 二进制 DXF、DWG、加密/压缩归档 |
+| 基本图元 | `LINE`、`CIRCLE`、`ARC`、`POINT`、2D `POLYLINE`、`LWPOLYLINE` | bulge 圆弧段离散为折线（约 15° 步长）；按实体法向执行任意轴 OCS→WCS 二维投影，Z 高程压平 | 网格/多面体 `POLYLINE`、`3DFACE`、`REGION` 等三维实体 |
+| 曲线 | `ELLIPSE`（完整椭圆保留为 Ellipse，部分椭圆离散为多段线）、`SPLINE`（优先拟合点，否则 NURBS 采样） | 部分椭圆按约 5° 步长离散；NURBS 采样后按样条显示 | — |
+| 文字 | `TEXT`（单行、按 `72/73` 对齐使用第二对齐点）、`MTEXT`（纯文本、`\P` 换行、`\U+XXXX` 与 `%%c/%%d/%%p` 控制码、按附着点换算文字中心）、`STYLE` 文字样式表、`LEADER` 关联 `MTEXT` 合并回 `Leader.text` | `MTEXT` 格式控制码剥离；实体级旋转/字宽暂不绑定到独立实体；未知 SHX 字体映射为空或常见中文字体 | 非 ASCII 旧编码且无 `$DWGCODEPAGE` 的极端文件（回退 GBK） |
+| 标注/引线 | `DIMENSION`（线性/旋转、对齐、两线角度、三点角度、半径、直径、坐标；读取 `DIMSTYLE` 的 DIMSCALE/DIMTXT/DIMASZ/DIMEXO/DIMEXE/DIMDEC）、`LEADER`（按引用 DIMSTYLE 还原箭头大小）、`MLEADER`（常见 `CONTEXT_DATA`/`LEADER`/`LEADER_LINE` 结构，多引线拆分为多条 Leader + 文字） | 非水平/垂直/对齐的旋转标注按对齐标注近似并告警；自定义文字覆盖（组码 1）、DIMLFAC、公差/换算单位等不保留；MLEADER 仅提取引线顶点与主要文字，忽略箭头块/弯曲引线样式 | 特殊/扩展标注类型（如弧长标注按告警跳过） |
+| 填充 | `HATCH`（polyline / edge 边界，含圆弧、椭圆弧、样条边、bulge 与 OCS；内置图案库；孤岛模式普通/外部/忽略）；`SOLID` 以 `SOLID` 图案保留并由画布/PDF/打印按多边形（even-odd）填充 | 未知图案按平行线近似并告警；图案虚线定义、渐变填充不保留 | 自定义 `.pat` 文件、渐变填充 |
+| 图像 | `IMAGE` + `IMAGEDEF`；相对路径按 DXF 所在目录解析为绝对路径；支持旋转/倾斜与 fade→不透明度；缺失图像可在「外部参照与图像路径」对话框「重新定位…」 | 裁剪边界、亮度/对比度忽略；文件缺失时保留实体并告警 | 二进制 DXF 内嵌图像、PDF/DWF/DGN 底图参照 |
+| 表格 | `ACAD_TABLE` 通过内嵌匿名显示块（如 `*T1`）还原为块参照 | 仅还原显示图形，不作为可编辑表格单元格导入 | 缺少显示块的表格 |
+| 块与属性 | `BLOCK`、嵌套 `INSERT`、等比/非等比缩放（非等比烘焙展开）、旋转、镜像、矩形阵列、`ATTDEF`、`ATTRIB` | 阵列超过 100×100 或 2000 实例截断并告警；嵌套展开深度上限 8；非等比烘焙下文字/表格/填充按平均比例近似 | 缺失块定义、空标签属性定义 |
+| 外部参照 | XREF 块按相对路径加载 `.dxf` / `.rcad`，生成块定义与 `XrefRecord`；缺失或 `.dwg` 等不支持格式时生成红色占位块（含说明文字）并保留记录，可在「外部参照与图像路径」对话框「重新绑定…」；导出为原生 XREF 块（flags=4 + 路径），支持保留/相对/绝对路径策略 | 最大递归深度 4；块内组件展开为几何 | DWG 内容解析（仅占位 + 手动绑定 `.dxf`/`.rcad`） |
+| 图层与样式 | 图层名、ACI / 真彩色（420）、开/关、冻结（隐藏）、锁定、透明度（440）、常见线型归类、线宽（370）；实体 ACI/真彩色、线型、线宽、透明度（440）；`STYLE` 与 `DIMSTYLE` 表写入文档样式 | 未知线型回退实线/随层并告警；冻结图层按不可见处理 | 自定义线型图案、打印样式、注释性比例 |
+| 其它 | — | 不可见实体（组码 60=1）跳过并汇总告警；`$TEXTSTYLE`/`$DIMSTYLE` 映射为当前样式；匿名标注块 `*D` 不导入为块定义 | `VIEWPORT`、`OLE2FRAME`、`3DSOLID`、`SURFACE`、`MESH`、`WIPEOUT`、`POINTCLOUD`、`PROXY` 等跳过/计入告警 |
 
-### 导出支持（R12 / AC1009 ASCII 子集）
+### 导出支持（R2000 / AC1015 ASCII 子集，含完整表结构）
 
 | 图元 | 导出方式 | 说明 |
 |---|---|---|
-| `LINE` / `CIRCLE` / `ARC` / `POLYLINE` / `POINT` / `TEXT` | 原生 R12 实体 | `POLYLINE` 使用 `POLYLINE + VERTEX + SEQEND`；`TEXT` 仅写位置/字高/内容 |
-| `ELLIPSE` / `SPLINE` | 96 段 / 采样 `POLYLINE` | 曲线被离散近似 |
-| `DIMENSION` / `LEADER` / `TABLE` / `HATCH` / `IMAGE`（含 PDF 底图） | 展开为 `LINE` / `TEXT` | 标注数值与绘制结果保留为基本图元，不保留关联与语义；图像仅导出外框 |
-| `BLOCK` 参照 | 跳过不导出 | `BLOCKS` 段为空；块定义、块属性与块引用不导出 |
-| 图层/样式 | 图层名、ACI 颜色、可见性（负色号）、锁定标记、4 种内置线型；实体覆盖的颜色/线型 | 不导出线宽、透明度、真彩色、文字样式字体、标注样式 |
-
-- **macOS**：`packaging/macos/build.sh` 使用 `lipo` 合并 `x86_64-apple-darwin` 与 `aarch64-apple-darwin` 构建产物为通用二进制，生成 `RustCAD.app` 与 `RustCAD-<version>-macos-universal.zip` / `.dmg`；应用为 ad-hoc 签名，首次打开可能需右键「打开」或移除隔离属性
+| `LINE` / `CIRCLE` / `ARC` / `LWPOLYLINE` / `POINT` / `TEXT` / `MTEXT` | 原生 R2000 实体 | 单行文字写 `TEXT`，含换行的文字写 `MTEXT`（`\P` 换行、>200 字符按 3+1 组拆分）；非 ASCII 转为 `\U+XXXX` 转义 |
+| `ELLIPSE` / `SPLINE` | 原生 `ELLIPSE` / `SPLINE` | 样条以拟合点写出；部分椭圆按多段线保留 |
+| `HATCH` | 原生 `HATCH` | 写出边界/孤岛、图案名、角度、间距与图案线定义；`SOLID` 写 `70=1` 实体填充 |
+| `DIMENSION` | 原生 `DIMENSION` + 匿名 `*D` 显示块 + `DIMSTYLE` 表 | 线性/对齐/三点角度/半径/直径/坐标标注；实体样式自动匹配或合成 `DIMSTYLE` 条目并补充常用默认参数；弧长标注仍展开为基本图元 |
+| `BLOCK` 参照 | 原生 `BLOCKS` + `INSERT` | 导出块定义组件、`ATTDEF` 定义与 `ATTRIB` 值（含旋转/缩放/镜像插入）；`XrefRecord` 对应块写出为原生 XREF（flags=4 + 路径） |
+| `LEADER` | 原生 `LEADER` + 关联 `MTEXT` | 写出顶点与字高，箭头大小通过匹配/合成 `DIMSTYLE` 条目保留；文字作为关联 `MTEXT` 写出（重新导入后为独立文字实体） |
+| `IMAGE`（光栅图像） | 原生 `IMAGE` + `OBJECTS` 中 `IMAGEDEF` / `ACAD_IMAGE_DICT` | 写插入点、U/V 向量、像素尺寸（探测 PNG/JPEG 头，无法识别时 1×1）、fade→不透明度；保留原路径字符串 |
+| `TABLE` / PDF 底图 / 弧长标注 | 展开为 `LINE` / `ARC` / `TEXT` | 表格与弧长标注不写原生实体；PDF 底图页码无法由标准 IMAGE 保留，仅导出外框 |
+| 表结构 | `HEADER`（含 `$INSUNITS`/`$MEASUREMENT`/`$DWGCODEPAGE`/`$TEXTSTYLE`/`$DIMSTYLE`/`$HANDSEED` 动态回填）、`CLASSES`、`TABLES`（VPORT/LTYPE/LAYER/STYLE/VIEW/UCS/APPID/DIMSTYLE/BLOCK_RECORD，表项带 330 owner，LAYER 含 290 打印标记）、`BLOCKS`（`*Model_Space`/`*Paper_Space`、用户块、XREF 块、匿名 `*D` 标注块）、`ENTITIES`、`OBJECTS`（根字典 + ACAD_GROUP + 可选 ACAD_IMAGE_DICT/IMAGEDEF） | 实体与块内实体带 owner 330；图层线宽/透明度/真彩色、实体线宽/透明度/真彩色；非 ASCII 文字、图层名、块名与样式名写为 `\U+XXXX` 转义；原生 `DIMENSION` 引用匿名 `*D` 显示块 |
 
 ## Workspace 结构
 
 | 路径 | 职责 |
 |---|---|
 | `crates/cad-core` | 几何原语、图元/标注/块/表格/填充、文档模型、事务/撤销、空间索引、捕捉、约束求解 |
-| `crates/cad-io` | 原生 `.rcad` 读写、manifest 与版本迁移、DXF 导入（块/INSERT/MTEXT 等）与 R12 导出 |
+| `crates/cad-io` | 原生 `.rcad` 读写、manifest 与版本迁移、DXF 导入（HATCH/DIMENSION/MLEADER/表格/块/XREF/代码页/OCS 等）与完整 R2000 导出 |
 | `crates/cad-render` | wgpu 线段/网格/图像渲染、场景快照、视口裁剪、文字排版缓存、离散化 |
 | `crates/cad-app` | eframe 桌面应用：界面、命令、文档标签、自动保存、AI 助手、MCP 托管、系统资源监视、打印/PDF |
 | `crates/cad-mcp` | 独立 MCP 服务：Streamable HTTP `/mcp`、Bearer Token 鉴权、GUI 本地桥接、工具实现 |

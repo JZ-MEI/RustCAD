@@ -4,7 +4,7 @@
 
 English version: [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 
-> 适用版本：RustCAD 1.0.1。
+> 适用版本：RustCAD 1.1.0。
 
 ## 功能总览
 
@@ -12,30 +12,30 @@ English version: [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 - **选择与辅助**：点选/框选/全选、夹点编辑、对象捕捉、栅格捕捉、正交、极轴追踪、动态输入、命令历史
 - **图层与特性**：左侧图层面板（颜色/线型/线宽/透明度/显示/锁定）、右侧特性面板（几何/样式/多行文字/表格单元格编辑、块属性值与属性定义编辑）、文字/标注/引线/表格样式管理（`STYLE`/`DIMSTYLE`/`MLEADERSTYLE`/`TABLESTYLE`）、参数/约束求解
 - **标注与注释**：线性/对齐/角度/半径/直径/弧长/坐标/连续标注（端点/中点/圆心捕捉创建或直接点选圆/圆弧创建可建立关联，几何变化时自动更新，特性面板可取消关联）、引线、修订云、填充、表格
-- **文件与数据**：`.rcad` 原生格式、DXF 导入（块定义/INSERT/块属性/MTEXT 等）与 R12 导出、最近打开、多文档标签页、自动保存与恢复、退出/关闭标签页确认
+- **文件与数据**：`.rcad` 原生格式、DXF 导入（HATCH/DIMENSION/ELLIPSE/SPLINE/LEADER/MLEADER/IMAGE/ACAD_TABLE、块定义/嵌套 INSERT/块属性/XREF、STYLE/DIMSTYLE、旧代码页与 OCS 等）与完整 R2000 导出（原生 ELLIPSE/SPLINE/HATCH/DIMENSION、块/属性/线宽/透明度、完整表结构）、最近打开、多文档标签页、自动保存与恢复、退出/关闭标签页确认
 - **打印与输出**：打印预览、Windows 原生系统打印（选择打印机/份数）、Linux CUPS 打印、PDF 发布（中文文字转曲、图片嵌入）、按布局输出多页 PDF、PNG 导出
 - **界面与交互**：多标签 Ribbon、可调宽度左右侧边栏、深色/浅色主题与多种画布背景、任意位置直接输入命令、右键菜单、F2 命令历史、空格/回车重复上一命令、完整快捷键
 - **AI 助手**：OpenAI 兼容 Chat Completions + 工具调用、流式输出、多模型配置与查询、敏感操作确认、停止/未读提示
 - **MCP 服务**：GUI 自动启停 `cad-mcp`、Streamable HTTP + Bearer Token、实时操作当前画布、30 个工具、端口/Token 设置、冲突提示与客户端配置复制
 - **系统资源监视**：右侧独立面板展示系统与当前进程 CPU、内存、磁盘、句柄数、运行时间
 - **平台**：Windows（安装包/便携包）、Linux（tar.gz/deb/rpm，兼容 Debian 12+/Ubuntu 22.04+ 及 Rocky/RHEL 9 基线；WSLg 可运行 GUI）、macOS（Intel x86_64 + Apple Silicon arm64 通用应用，macOS 11+）
-- **当前限制**：DXF 导入暂不支持 HATCH、DIMENSION、ELLIPSE、SPLINE、LEADER、IMAGE 等（会在提示中列出，详见项目 README「DXF 兼容性矩阵」）；交点捕捉与连续标注暂不建立关联；填充为内置常用线型图案库（暂不支持自定义 `.pat` 与 SOLID 实体填充）；PDF 底图暂不支持加密/密码保护文件；画布文字宽度因子仅参与排版/居中（PDF/打印完整应用），画布倾斜角以斜体近似；直接打印仍为模型空间单页自适应；手动保存与 MCP 保存为同步执行；Windows 安装包未做代码签名，可能出现 SmartScreen 提示；macOS 应用为 ad-hoc 签名、未做 Apple 公证，首次启动需右键「打开」；AppImage 为可选未默认产出。
+- **当前限制**：DXF 导入中未知 HATCH 图案按平行线近似，DIMENSION 自定义文字覆盖与 DIMLFAC 不保留，`ACAD_TABLE` 以内嵌显示块还原（不可编辑单元格），`MLEADER` 提取常用引线与文字，网格/多面体 `POLYLINE`/3D 实体跳过并告警（详见项目 README「DXF 兼容性矩阵」）；交点捕捉与连续标注暂不建立关联；填充为内置常用线型图案库（暂不支持自定义 `.pat`，`SOLID` 填充已支持多边形渲染）；PDF 底图暂不支持加密/密码保护文件；画布文字宽度因子仅参与排版/居中（PDF/打印完整应用），画布倾斜角以斜体近似；直接打印仍为模型空间单页自适应；手动保存与 MCP 保存为同步执行；Windows 安装包未做代码签名，可能出现 SmartScreen 提示；macOS 应用为 ad-hoc 签名、未做 Apple 公证，首次启动需右键「打开」；AppImage 为可选未默认产出。
 
 ## 1. 安装与启动
 
 ### Windows
-- 运行安装包 `RustCAD-1.0.1-win64-setup.exe`，按向导完成安装；
-- 或解压 `RustCAD-1.0.1-win64-portable.zip` 后双击 `RustCAD.exe`；
+- 运行安装包 `RustCAD-1.1.0-win64-setup.exe`，按向导完成安装；
+- 或解压 `RustCAD-1.1.0-win64-portable.zip` 后双击 `RustCAD.exe`；
 - 首次启动使用系统字体；MCP 服务默认关闭，可在设置中开启。
 
 ### Linux
-- Debian/Ubuntu：`sudo apt install ./RustCAD-1.0.1-linux-amd64.deb`，安装后运行 `rustcad`；要求 glibc ≥ 2.34（Debian 12+ / Ubuntu 22.04+）。
-- Fedora/RHEL/Rocky：`sudo dnf install ./RustCAD-1.0.1-linux-x86_64.rpm`，安装后运行 `rustcad`。
-- 通用便携包：解压 `RustCAD-1.0.1-linux-x86_64.tar.gz`，进入目录运行 `./RustCAD`（`cad-mcp` 需与它在同一目录）。
+- Debian/Ubuntu：`sudo apt install ./RustCAD-1.1.0-linux-amd64.deb`，安装后运行 `rustcad`；要求 glibc ≥ 2.34（Debian 12+ / Ubuntu 22.04+）。
+- Fedora/RHEL/Rocky：`sudo dnf install ./RustCAD-1.1.0-linux-x86_64.rpm`，安装后运行 `rustcad`。
+- 通用便携包：解压 `RustCAD-1.1.0-linux-x86_64.tar.gz`，进入目录运行 `./RustCAD`（`cad-mcp` 需与它在同一目录）。
 - Linux 打印需要系统安装 CUPS，并提供 `lp` 命令；推荐安装 `fonts-noto-cjk` 保证中文显示。
 
 ### macOS
-- 下载 `RustCAD-1.0.1-macos-universal.zip` 并解压，或将 `.dmg` 中的 `RustCAD.app` 拖入「应用程序」；同时支持 Intel（x86_64）与 Apple Silicon（arm64），要求 macOS 11+。
+- 下载 `RustCAD-1.1.0-macos-universal.zip` 并解压，或将 `.dmg` 中的 `RustCAD.app` 拖入「应用程序」；同时支持 Intel（x86_64）与 Apple Silicon（arm64），要求 macOS 11+。
 - 当前为 ad-hoc 签名、未做 Apple 开发者签名与公证，首次启动若提示“无法验证开发者”，请右键点击 `RustCAD.app` 选择「打开」，或执行：
   `xattr -dr com.apple.quarantine /Applications/RustCAD.app`
 - 配置与日志位于 `~/.rustcad/`；打印通过系统 `lp`（CUPS）输出临时 PDF。
@@ -153,9 +153,11 @@ English version: [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 
 ### DXF 导入/导出
 - 文件 → 导入 DXF… 或命令 `DXFIN`：在后台线程导入，过程中显示进度窗口，界面保持响应；导入完成若有不支持/简化的内容，会弹出「DXF 导入提示」列出告警。
-- 支持：LINE、CIRCLE、ARC、LWPOLYLINE、POLYLINE、POINT、TEXT、MTEXT，以及块定义/INSERT（含 ATTDEF 属性定义与 ATTRIB 属性值，按定义位置/可见性与实例值展开）；HATCH、DIMENSION、ELLIPSE、SPLINE、LEADER、IMAGE、嵌套 INSERT、非等比缩放 INSERT、外部参照等会跳过并在提示窗口中列出。
-- 完整导入/导出支持矩阵与回归样本见项目 README 的「DXF 兼容性矩阵」；导出为 R12 子集，块引用/块属性和线宽/透明度不会导出。
-- 文件 → 导出 DXF… 或 `DXFOUT`：导出 R12 ASCII DXF，便于其他 CAD 打开。
+- 支持：LINE、CIRCLE、ARC、LWPOLYLINE（含 bulge 圆弧离散与 OCS）、POLYLINE、POINT、TEXT、MTEXT（含 `\U+XXXX` / `%%c` 等控制码）、ELLIPSE、SPLINE、LEADER、MLEADER（常见结构）、DIMENSION（线性/对齐/角度/半径/直径/坐标，保留标注语义并读取 DIMSTYLE）、HATCH（内置图案库与孤岛；SOLID 实心填充在画布/PDF/打印中按多边形填充）、IMAGE + IMAGEDEF（相对路径解析，缺失告警）、ACAD_TABLE（通过内嵌显示块还原）、块定义/嵌套 INSERT/非等比缩放 INSERT（烘焙展开）/ATTDEF/ATTRIB、XREF（按相对路径加载 `.dxf` / `.rcad`；缺失或 DWG 参照生成红色占位块，可在「外部参照」对话框点击「重新绑定…」指定 `.dxf`/`.rcad` 文件）；文字/标注样式表写入文档；支持 `$DWGCODEPAGE` 旧代码页（GBK/Big5/Shift-JIS 等）、`$INSUNITS`、图层冻结/锁定/透明度/真彩色。
+- 网格/多面体 POLYLINE、3D 实体、未知 HATCH 图案、缺少显示块的 ACAD_TABLE 等会跳过或简化并在提示窗口中列出。
+- 完整导入/导出支持矩阵与回归样本见项目 README 的「DXF 兼容性矩阵」；导出为 R2000（AC1015）ASCII 子集并包含完整表结构（VPORT/LTYPE/LAYER/STYLE/VIEW/UCS/APPID/DIMSTYLE/BLOCK_RECORD/OBJECTS），原生写出 ELLIPSE/SPLINE/HATCH/DIMENSION 与块定义/INSERT/ATTDEF/ATTRIB，支持线宽、透明度与真彩色；多行文字写原生 MTEXT，引线写原生 LEADER + 关联 MTEXT，光栅图像写原生 IMAGE + IMAGEDEF；表格、PDF 底图与弧长标注仍展开为基本图元。
+- 文件 → 导出 DXF… 或 `DXFOUT`：导出 R2000 ASCII DXF，便于其他 CAD 打开（非 ASCII 文字、图层名、块名与样式名写为 `\U+XXXX` 转义）；多行文字写为原生 `MTEXT`，引线写为原生 `LEADER` + 关联 `MTEXT`，光栅图像写为原生 `IMAGE` + `IMAGEDEF`；外部参照写为原生 XREF 块（导出到文件时默认计算相对路径），标注写为原生 `DIMENSION` 并带匿名 `*D` 显示块，实体/表项带 owner 句柄与动态 `$HANDSEED`。
+- 外部参照与图像路径管理（`XREF` / `XR`）：同一对话框列出外部参照与文档中的图像参照；缺失/格式不支持的参照显示红色占位块，可点击「重新绑定…」/「重新定位…」选择 `.dxf`/`.rcad` 或图像文件并更新所有引用；图像列表支持绘制块内图像并显示缺失数量。
 
 ### 图像参照
 - 插入 → 附着图像（`IMAGEATTACH`）可插入 PNG/JPEG 图片作为参照，可调整位置、大小、旋转、透明度。
@@ -242,7 +244,7 @@ English version: [USER_GUIDE-EN.md](USER_GUIDE-EN.md).
 - **MCP 连接失败（ECONNREFUSED）**：确认已勾选启用 MCP 服务、端口与 Token 与客户端配置一致；若提示端口被占用，按弹窗打开设置修改端口或关闭占用程序后重试。
 - **打印没有反应**：确认系统已安装打印机驱动（Windows）或 CUPS + `lp`（Linux）；打印前可先在预览中检查页面范围。
 - **中文显示为方框/PDF 中文缺失**：安装系统中文字体（如 `fonts-noto-cjk`）；PDF 中文会按系统字体轮廓转曲。
-- **DXF 导入后有提示窗口**：表示部分实体（如 HATCH、DIMENSION、嵌套块、外部参照等）未导入或被简化，请查看提示列表并按需手工补充。
+- **DXF 导入后有提示窗口**：表示部分实体（如不可见实体、网格 POLYLINE、未知 HATCH 图案、缺少显示块的 ACAD_TABLE、缺失图像/外部参照等）被跳过或简化；外部参照缺失会显示红色占位块，可在「外部参照与图像路径」对话框中重新绑定外部文件或重新定位图像。
 - **如何清理未保存的恢复文件**：启动时的恢复对话框可选择忽略并删除，或逐个恢复后另存。
 - **PDF 底图显示“正在后台渲染”或“渲染失败”**：首次打开 PDF 底图会在后台渲染，完成后画布自动刷新；若失败请检查文件是否损坏/加密或页码是否有效。
 - **日志与崩溃诊断**：日志位于 `%APPDATA%/RustCAD/logs/rustcad.log`（Linux：`~/.rustcad/logs/rustcad.log`），可在「文件 → 设置」底部点击「打开日志目录」；程序崩溃时会把版本、位置与 backtrace 追加到日志。
