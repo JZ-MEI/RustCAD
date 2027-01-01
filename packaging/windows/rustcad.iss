@@ -1,6 +1,6 @@
 ; RustCAD Inno Setup installer script
 #define MyAppName "RustCAD"
-#define MyAppVersion "1.0.1"
+#define MyAppVersion "1.1.0"
 #define MyAppPublisher "RustCAD"
 #define MyAppExeName "RustCAD.exe"
 
