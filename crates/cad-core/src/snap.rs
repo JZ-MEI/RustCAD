@@ -1,4 +1,4 @@
-//! 对象捕捉：端点、中点、圆心、交点（基础集合）。
+//! 对象捕捉：端点、中点、圆心、交点、象限点（基础集合）。
 //!
 //! 先用派生空间索引按捕捉半径粗筛可见图层上的实体，再计算精确捕捉点；
 //! 取离光标最近的候选，距离相同按 [`SnapType`] 优先级裁决。
@@ -6,6 +6,7 @@
 use crate::doc::{Document, EntityId, Geometry};
 use crate::geom::{Aabb, Point2, distance, pt};
 use serde::{Deserialize, Serialize};
+use std::f64::consts::{FRAC_PI_2, PI};
 
 /// 捕捉类型。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -14,6 +15,8 @@ pub enum SnapType {
     Midpoint,
     Center,
     Intersection,
+    /// 圆 / 圆弧 / 椭圆的四个象限点（0°、90°、180°、270°）。
+    Quadrant,
 }
 
 impl SnapType {
@@ -23,7 +26,8 @@ impl SnapType {
             SnapType::Endpoint => 0,
             SnapType::Intersection => 1,
             SnapType::Midpoint => 2,
-            SnapType::Center => 3,
+            SnapType::Quadrant => 3,
+            SnapType::Center => 4,
         }
     }
 }
@@ -35,6 +39,7 @@ pub struct SnapOptions {
     pub midpoint: bool,
     pub center: bool,
     pub intersection: bool,
+    pub quadrant: bool,
 }
 
 impl SnapOptions {
@@ -43,13 +48,26 @@ impl SnapOptions {
         midpoint: true,
         center: true,
         intersection: true,
+        quadrant: true,
     };
     pub const NONE: Self = Self {
         endpoint: false,
         midpoint: false,
         center: false,
         intersection: false,
+        quadrant: false,
     };
+
+    /// 指定捕捉类型是否启用（便于新增捕捉类型时统一判断）。
+    pub fn enabled(&self, kind: SnapType) -> bool {
+        match kind {
+            SnapType::Endpoint => self.endpoint,
+            SnapType::Midpoint => self.midpoint,
+            SnapType::Center => self.center,
+            SnapType::Intersection => self.intersection,
+            SnapType::Quadrant => self.quadrant,
+        }
+    }
 }
 
 /// 捕捉结果。
@@ -156,6 +174,11 @@ pub fn snap(
                 if options.center {
                     consider(circle.center(), SnapType::Center);
                 }
+                if options.quadrant {
+                    for angle in [0.0, FRAC_PI_2, PI, 3.0 * FRAC_PI_2] {
+                        consider(circle.point_at_angle(angle), SnapType::Quadrant);
+                    }
+                }
             }
             Geometry::Arc(arc) => {
                 if options.center {
@@ -167,6 +190,13 @@ pub fn snap(
                 }
                 if options.midpoint {
                     consider(arc.point_at(0.5), SnapType::Midpoint);
+                }
+                if options.quadrant {
+                    for angle in [0.0, FRAC_PI_2, PI, 3.0 * FRAC_PI_2] {
+                        if arc.contains_angle(angle) {
+                            consider(arc.point_at_angle(angle), SnapType::Quadrant);
+                        }
+                    }
                 }
             }
             Geometry::Polyline(polyline) => {
@@ -190,9 +220,9 @@ pub fn snap(
                 if options.center {
                     consider(ellipse.center(), SnapType::Center);
                 }
-                if options.endpoint {
+                if options.quadrant {
                     for t in [0.0, 0.25, 0.5, 0.75] {
-                        consider(ellipse.point_at(t), SnapType::Endpoint);
+                        consider(ellipse.point_at(t), SnapType::Quadrant);
                     }
                 }
             }

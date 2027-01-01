@@ -539,3 +539,79 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn snap_quadrant_points_and_option_semantics() {
+    use cad_core::Ellipse;
+
+    let mut doc = Document::new();
+    add(
+        &mut doc,
+        Geometry::Ellipse(Ellipse::new(pt(0.0, 0.0), 10.0, 5.0, 0.0).unwrap()),
+    );
+    add(
+        &mut doc,
+        Geometry::Circle(Circle::new(pt(100.0, 100.0), 10.0).unwrap()),
+    );
+    add(
+        &mut doc,
+        Geometry::Arc(Arc::new(pt(-100.0, 0.0), 10.0, 0.0, 2.0).unwrap()),
+    );
+
+    // 椭圆四个象限点语义为 Quadrant，而不是 Endpoint
+    let r = snap(&doc, pt(10.1, 0.2), 1.0, SnapOptions::ALL).unwrap();
+    assert_eq!(r.kind, SnapType::Quadrant);
+    assert!(close(r.point.x, 10.0, 1e-9) && close(r.point.y, 0.0, 1e-9));
+    let r = snap(&doc, pt(0.1, 5.1), 1.0, SnapOptions::ALL).unwrap();
+    assert_eq!(r.kind, SnapType::Quadrant);
+    assert!(close(r.point.x, 0.0, 1e-9) && close(r.point.y, 5.0, 1e-9));
+
+    // 关闭象限捕捉后，椭圆象限点不再被当作 Endpoint 命中
+    let no_quadrant = SnapOptions {
+        quadrant: false,
+        ..SnapOptions::ALL
+    };
+    assert!(snap(&doc, pt(10.1, 0.2), 1.0, no_quadrant).is_none());
+    let endpoint_only = SnapOptions {
+        endpoint: true,
+        ..SnapOptions::NONE
+    };
+    assert!(snap(&doc, pt(10.1, 0.2), 1.0, endpoint_only).is_none());
+
+    // 圆与圆弧的象限点（圆弧仅包含落在角度区间内的象限点）
+    let r = snap(&doc, pt(110.1, 100.2), 1.0, SnapOptions::ALL).unwrap();
+    assert_eq!(r.kind, SnapType::Quadrant);
+    assert!(close(r.point.x, 110.0, 1e-9) && close(r.point.y, 100.0, 1e-9));
+    let r = snap(&doc, pt(-100.1, 10.1), 1.0, SnapOptions::ALL).unwrap();
+    assert_eq!(r.kind, SnapType::Quadrant);
+    assert!(close(r.point.x, -100.0, 1e-9) && close(r.point.y, 10.0, 1e-9));
+
+    assert!(SnapOptions::ALL.enabled(SnapType::Quadrant));
+    assert!(!SnapOptions::NONE.enabled(SnapType::Quadrant));
+}
+
+#[test]
+fn snap_dense_intersections_respect_candidate_limit() {
+    // 40 条过同一点的直线：候选数超过 32 上限，截断后仍应捕捉到公共交点
+    let mut doc = Document::new();
+    for index in 0..40 {
+        let angle = PI * (index as f64 + 0.5) / 40.0;
+        let dx = 10.0 * angle.cos();
+        let dy = 10.0 * angle.sin();
+        add(&mut doc, line(-dx, -dy, dx, dy));
+    }
+    let r = snap(&doc, pt(0.05, 0.02), 1.0, SnapOptions::ALL).unwrap();
+    assert_eq!(r.kind, SnapType::Intersection);
+    assert!(close(r.point.x, 0.0, 1e-9) && close(r.point.y, 0.0, 1e-9));
+
+    // 18 条水平 + 18 条垂直网格线（共 36 个候选）：光标靠近原点交点时应命中
+    let mut doc = Document::new();
+    for index in 0..18 {
+        let offset = -0.9 + index as f64 * 0.1;
+        add(&mut doc, line(-5.0, offset, 5.0, offset));
+        add(&mut doc, line(offset, -5.0, offset, 5.0));
+    }
+    let r = snap(&doc, pt(0.02, 0.04), 1.0, SnapOptions::ALL).unwrap();
+    assert_eq!(r.kind, SnapType::Intersection);
+    assert!(close(r.point.x, 0.0, 1e-9) && close(r.point.y, 0.0, 1e-9));
+}
