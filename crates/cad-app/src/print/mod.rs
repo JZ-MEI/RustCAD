@@ -772,6 +772,28 @@ fn emit_geometries(
     let density = (fit.scale * 2.0).max(1.0);
     content.push_str("0.6 w 0 0 0 RG 0 0 0 rg\n");
     for geometry in geometries {
+        if let Geometry::Hatch(hatch) = geometry {
+            if hatch.is_solid_fill() {
+                let loops = cad_render::solid_hatch_loops(hatch);
+                if !loops.is_empty() {
+                    content.push_str("0 0 0 rg\n");
+                    for points in &loops {
+                        for (index, point) in points.iter().enumerate() {
+                            let (x, y) = fit.map(*point);
+                            if index == 0 {
+                                content.push_str(&format!("{x:.2} {y:.2} m "));
+                            } else {
+                                content.push_str(&format!("{x:.2} {y:.2} l "));
+                            }
+                        }
+                        content.push_str("h\n");
+                    }
+                    // PDF 奇偶填充规则自动扣除孤岛
+                    content.push_str("f*\n");
+                    content.push_str("0 0 0 RG\n");
+                }
+            }
+        }
         let mut segments = Vec::new();
         tessellate_geometry(geometry, density, &mut segments);
         for segment in segments {
@@ -802,14 +824,16 @@ fn emit_geometries(
                 );
             }
             Geometry::Leader(leader) => {
-                emit_text(
-                    content,
-                    fit,
-                    leader.text_anchor(),
-                    leader.text_height,
-                    &leader.text,
-                    text_style,
-                );
+                if !leader.text.trim().is_empty() {
+                    emit_text(
+                        content,
+                        fit,
+                        leader.text_anchor(),
+                        leader.text_height,
+                        &leader.text,
+                        text_style,
+                    );
+                }
             }
             Geometry::Table(table) => {
                 for row in 0..table.rows {
@@ -1186,6 +1210,85 @@ fn load_preview_raster(image: &cad_core::Image) -> Option<cad_render::ImageRaste
     }
 }
 
+fn rasterize_solid_fill_preview(
+    pixels: &mut [u8],
+    width: usize,
+    height: usize,
+    page: (f64, f64),
+    tex_scale: f64,
+    fit: &PrintFit,
+    hatch: &cad_core::Hatch,
+) {
+    if width == 0 || height == 0 {
+        return;
+    }
+    let loops = cad_render::solid_hatch_loops(hatch);
+    if loops.is_empty() {
+        return;
+    }
+    let mapped: Vec<Vec<(f64, f64)>> = loops
+        .iter()
+        .map(|points| {
+            points
+                .iter()
+                .map(|&p| {
+                    let (x, y) = fit.map(p);
+                    (x * tex_scale, (page.1 - y) * tex_scale)
+                })
+                .collect()
+        })
+        .collect();
+    let min_y = mapped
+        .iter()
+        .flatten()
+        .map(|p| p.1)
+        .fold(f64::INFINITY, f64::min);
+    let max_y = mapped
+        .iter()
+        .flatten()
+        .map(|p| p.1)
+        .fold(f64::NEG_INFINITY, f64::max);
+    if !(min_y.is_finite() && max_y.is_finite()) {
+        return;
+    }
+    let py_start = (min_y.floor() as i64).clamp(0, height as i64 - 1) as usize;
+    let py_end = (max_y.ceil() as i64).clamp(1, height as i64) as usize;
+    let mut xs: Vec<f64> = Vec::new();
+    for py in py_start..py_end {
+        let yc = py as f64 + 0.5;
+        xs.clear();
+        for points in &mapped {
+            let n = points.len();
+            for index in 0..n {
+                let a = points[index];
+                let b = points[(index + 1) % n];
+                if (a.1 <= yc && b.1 > yc) || (b.1 <= yc && a.1 > yc) {
+                    let t = (yc - a.1) / (b.1 - a.1);
+                    xs.push(a.0 + (b.0 - a.0) * t);
+                }
+            }
+        }
+        xs.sort_by(f64::total_cmp);
+        let mut index = 0usize;
+        while index + 1 < xs.len() {
+            let x0 = xs[index].floor().max(0.0) as i64;
+            let x1 = xs[index + 1].ceil().min(width as f64) as i64;
+            if x1 > x0 {
+                for px in x0 as usize..x1 as usize {
+                    let offset = (py * width + px) * 4;
+                    if offset + 3 < pixels.len() {
+                        pixels[offset] = 0;
+                        pixels[offset + 1] = 0;
+                        pixels[offset + 2] = 0;
+                        pixels[offset + 3] = 255;
+                    }
+                }
+            }
+            index += 2;
+        }
+    }
+}
+
 /// 构建打印预览缓存：把当前文档按页面设置一次性栅格化到纹理（长边约 1200px），
 /// 之后预览窗口每帧只绘制一张纹理和少量可见文字。大图纸下也不会逐帧重复离散与分配。
 pub(crate) fn compute_preview(doc: &Document, setup: &PrintSetup, key: PreviewKey) -> PreviewRaw {
@@ -1216,6 +1319,22 @@ pub(crate) fn compute_preview(doc: &Document, setup: &PrintSetup, key: PreviewKe
                         image,
                         &raster,
                         2_000_000,
+                    );
+                }
+            }
+        }
+        // 实心填充先于线条栅格化（奇偶规则扣除孤岛）
+        for geometry in &geometries {
+            if let Geometry::Hatch(hatch) = geometry {
+                if hatch.is_solid_fill() {
+                    rasterize_solid_fill_preview(
+                        &mut pixels,
+                        width,
+                        height,
+                        page,
+                        tex_scale,
+                        &fit,
+                        hatch,
                     );
                 }
             }
@@ -1385,11 +1504,13 @@ pub(crate) fn collect_texts(geometries: &[Geometry]) -> Vec<(Point2, f64, String
                 out.push((graphics.text_anchor, graphics.text_height, graphics.text));
             }
             Geometry::Leader(leader) => {
-                out.push((
-                    leader.text_anchor(),
-                    leader.text_height,
-                    leader.text.clone(),
-                ));
+                if !leader.text.trim().is_empty() {
+                    out.push((
+                        leader.text_anchor(),
+                        leader.text_height,
+                        leader.text.clone(),
+                    ));
+                }
             }
             Geometry::Table(table) => {
                 for row in 0..table.rows {

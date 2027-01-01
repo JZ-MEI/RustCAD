@@ -73,6 +73,13 @@ struct PrintDlgData {
 }
 
 #[repr(C)]
+#[derive(Clone, Copy)]
+struct PointGdi {
+    x: i32,
+    y: i32,
+}
+
+#[repr(C)]
 struct DocInfoW {
     cb_size: i32,
     lpsz_doc_name: *const u16,
@@ -98,8 +105,10 @@ unsafe extern "system" {
     fn ResetDCW(hdc: Hdc, dev_mode: *const c_void) -> Hdc;
     fn GetDeviceCaps(hdc: Hdc, index: i32) -> i32;
     fn CreatePen(style: i32, width: i32, color: u32) -> HgdiObj;
+    fn CreateSolidBrush(color: u32) -> HgdiObj;
     fn SelectObject(hdc: Hdc, object: HgdiObj) -> HgdiObj;
     fn DeleteObject(object: HgdiObj) -> i32;
+    fn Polygon(hdc: Hdc, points: *const PointGdi, count: i32) -> i32;
     fn MoveToEx(hdc: Hdc, x: i32, y: i32, previous: *mut c_void) -> i32;
     fn LineTo(hdc: Hdc, x: i32, y: i32) -> i32;
     fn CreateFontW(
@@ -356,6 +365,29 @@ unsafe fn draw_page(
         }
         let old_pen = SelectObject(hdc, pen);
         SetBkMode(hdc, TRANSPARENT);
+
+        // 0. 实心填充（三角化后按多边形填充，支持孤岛）
+        let brush = CreateSolidBrush(RGB_BLACK);
+        if !brush.is_null() {
+            let old_brush = SelectObject(hdc, brush);
+            for geometry in geometries {
+                if let Geometry::Hatch(hatch) = geometry {
+                    if !hatch.is_solid_fill() {
+                        continue;
+                    }
+                    for triangle in cad_render::solid_hatch_triangles(hatch) {
+                        let points = triangle.map(|p| {
+                            let (px, py) = fit.map(p);
+                            let (x, y) = mapping.map_pt(px, py);
+                            PointGdi { x, y }
+                        });
+                        Polygon(hdc, points.as_ptr(), 3);
+                    }
+                }
+            }
+            SelectObject(hdc, old_brush);
+            DeleteObject(brush);
+        }
 
         // 1. 矢量线段（与预览/PDF 相同的几何来源）
         let density = (fit.scale * 4.0).max(1.0);

@@ -14,6 +14,8 @@ pub struct SceneEntity {
     style: ResolvedStyle,
     /// 世界坐标包围盒（用于渲染视口裁剪；`None` 表示无法计算、始终参与渲染）。
     bounds: Option<Aabb>,
+    /// 实心填充的三角化缓存（场景生成时计算一次，视口重建/缩放时复用）。
+    solid_fill_triangles: Vec<[Point2; 3]>,
 }
 
 impl SceneEntity {
@@ -29,6 +31,11 @@ impl SceneEntity {
     /// 世界坐标包围盒，用于视口裁剪。
     pub fn bounds(&self) -> Option<Aabb> {
         self.bounds
+    }
+
+    /// 实心填充的缓存三角形（非实心填充为空切片）。
+    pub fn solid_fill_triangles(&self) -> &[[Point2; 3]] {
+        &self.solid_fill_triangles
     }
 }
 
@@ -400,7 +407,7 @@ impl SceneSnapshot {
                             oblique_angle,
                         });
                     }
-                    Geometry::Leader(leader) => {
+                    Geometry::Leader(leader) if !leader.text.trim().is_empty() => {
                         texts.push(SceneText {
                             position: leader.text_anchor(),
                             height: leader.text_height,
@@ -415,10 +422,17 @@ impl SceneSnapshot {
                     _ => {}
                 }
                 let bounds = geometry.bounding_box();
+                let solid_fill_triangles = match &geometry {
+                    Geometry::Hatch(hatch) if hatch.is_solid_fill() => {
+                        crate::fill::solid_hatch_triangles(hatch)
+                    }
+                    _ => Vec::new(),
+                };
                 entities.push(SceneEntity {
                     geometry,
                     style: resolved,
                     bounds,
+                    solid_fill_triangles,
                 });
             }
         }

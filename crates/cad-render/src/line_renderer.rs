@@ -239,7 +239,7 @@ fn vs_img(in: ImageIn) -> ImageOut {
 @fragment
 fn fs_img(in: ImageOut) -> @location(0) vec4<f32> {
     let c = textureSample(tex, samp, in.uv);
-    return vec4<f32>(c.rgb, c.a * in.color.a);
+    return vec4<f32>(c.rgb * in.color.rgb, c.a * in.color.a);
 }
 "#;
 
@@ -466,6 +466,9 @@ pub struct LineRenderer {
     image_bind_group_layout: wgpu::BindGroupLayout,
     image_sampler: wgpu::Sampler,
     image_draws: Vec<ImageDraw>,
+    fill_bind_group: wgpu::BindGroup,
+    fill_vertices: Option<wgpu::Buffer>,
+    fill_vertex_count: AtomicU32,
     grid_color: [f32; 4],
     grid_major_color: [f32; 4],
 }
@@ -622,6 +625,56 @@ impl LineRenderer {
             ..Default::default()
         });
 
+        // 实心填充复用图像管线：1×1 白色纹理 + 逐顶点颜色（fs_img 中相乘）
+        let white_texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("cad_white_texture"),
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &white_texture,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &[255u8, 255, 255, 255],
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(4),
+                rows_per_image: Some(1),
+            },
+            wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
+        );
+        let white_view = white_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let fill_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("cad_fill_bind_group"),
+            layout: &image_bind_group_layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(&white_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::Sampler(&image_sampler),
+                },
+            ],
+        });
+
         let camera_uniform = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("cad_camera_uniform"),
             size: std::mem::size_of::<CameraUniform>() as u64,
@@ -663,6 +716,9 @@ impl LineRenderer {
             image_bind_group_layout,
             image_sampler,
             image_draws: Vec::new(),
+            fill_bind_group,
+            fill_vertices: None,
+            fill_vertex_count: AtomicU32::new(0),
             grid_color: GRID_COLOR,
             grid_major_color: GRID_MAJOR_COLOR,
         }
@@ -723,6 +779,7 @@ impl LineRenderer {
             self.entity_index_count.store(0, Ordering::Relaxed);
             self.grid_vertex_count.store(0, Ordering::Relaxed);
             self.grid_major_vertex_count.store(0, Ordering::Relaxed);
+            self.fill_vertex_count.store(0, Ordering::Relaxed);
             return;
         }
         let cam_center = [camera.center.x, camera.center.y];
@@ -783,6 +840,7 @@ impl LineRenderer {
                 build_bounds.as_ref(),
             );
             self.rebuild_images(device, queue, scene);
+            self.rebuild_fills(device, scene, build_bounds.as_ref());
         }
 
         let camera_center_rel = [
@@ -1000,6 +1058,7 @@ impl LineRenderer {
         let grid_count = self.grid_vertex_count.load(Ordering::Relaxed);
         let grid_major_count = self.grid_major_vertex_count.load(Ordering::Relaxed);
         let index_count = self.entity_index_count.load(Ordering::Relaxed);
+        let fill_count = self.fill_vertex_count.load(Ordering::Relaxed);
         if !self.image_draws.is_empty() {
             render_pass.set_pipeline(&self.image_pipeline);
             render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
@@ -1007,6 +1066,15 @@ impl LineRenderer {
                 render_pass.set_bind_group(1, &draw.bind_group, &[]);
                 render_pass.set_vertex_buffer(0, draw.vertices.slice(..));
                 render_pass.draw(0..6, 0..1);
+            }
+        }
+        if fill_count > 0 {
+            if let Some(vertices) = &self.fill_vertices {
+                render_pass.set_pipeline(&self.image_pipeline);
+                render_pass.set_bind_group(0, &self.camera_bind_group, &[]);
+                render_pass.set_bind_group(1, &self.fill_bind_group, &[]);
+                render_pass.set_vertex_buffer(0, vertices.slice(..));
+                render_pass.draw(0..fill_count, 0..1);
             }
         }
         if grid_count == 0 && grid_major_count == 0 && index_count == 0 {
@@ -1149,6 +1217,61 @@ impl LineRenderer {
                 vertices,
             });
         }
+    }
+
+    fn rebuild_fills(
+        &mut self,
+        device: &wgpu::Device,
+        scene: Option<&SceneSnapshot>,
+        build_bounds: Option<&Aabb>,
+    ) {
+        self.fill_vertex_count.store(0, Ordering::Relaxed);
+        self.fill_vertices = None;
+        let Some(scene) = scene else {
+            return;
+        };
+        let mut vertices: Vec<ImageVertex> = Vec::new();
+        for entity in scene.entities() {
+            if let Some(bounds) = build_bounds {
+                if entity.bounds().is_some_and(|eb| !eb.intersects(bounds)) {
+                    continue;
+                }
+            }
+            let triangles = entity.solid_fill_triangles();
+            if triangles.is_empty() {
+                continue;
+            }
+            let style = entity.style();
+            let color = color_to_rgba(style.color, style.transparency);
+            for triangle in triangles {
+                for point in *triangle {
+                    let pos = [
+                        (point.x - self.origin[0]) as f32,
+                        (point.y - self.origin[1]) as f32,
+                    ];
+                    if !pos[0].is_finite() || !pos[1].is_finite() {
+                        continue;
+                    }
+                    vertices.push(ImageVertex {
+                        pos,
+                        uv: [0.0, 0.0],
+                        color,
+                    });
+                }
+            }
+        }
+        if vertices.is_empty() {
+            return;
+        }
+        let count = vertices.len() as u32;
+        self.fill_vertices = Some(
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("cad_fill_vertices"),
+                contents: bytemuck::cast_slice(&vertices),
+                usage: wgpu::BufferUsages::VERTEX,
+            }),
+        );
+        self.fill_vertex_count.store(count, Ordering::Relaxed);
     }
 
     fn rebuild_entities(
