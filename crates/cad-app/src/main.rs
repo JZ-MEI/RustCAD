@@ -3097,6 +3097,132 @@ impl CadApp {
         }
     }
 
+    fn image_path_summary(&self) -> Vec<(String, usize)> {
+        let mut counts: Vec<(String, usize)> = Vec::new();
+        let mut add = |path: &str| {
+            if let Some(entry) = counts.iter_mut().find(|(existing, _)| existing == path) {
+                entry.1 += 1;
+            } else {
+                counts.push((path.to_string(), 1));
+            }
+        };
+        for (_, entity) in self.doc.entities() {
+            if let Geometry::Image(image) = entity.geometry() {
+                add(&image.path);
+            }
+        }
+        for block in self.doc.blocks() {
+            for component in block.components() {
+                if let Geometry::Image(image) = &component.geometry {
+                    add(&image.path);
+                }
+            }
+        }
+        counts
+    }
+
+    fn rebind_image_path(&mut self, ctx: &egui::Context, old_path: &str, path: &Path) {
+        let new_path = path.to_string_lossy().to_string();
+        let entity_updates: Vec<(EntityId, cad_core::Image)> = self
+            .doc
+            .entities()
+            .filter_map(|(id, entity)| match entity.geometry() {
+                Geometry::Image(image) if image.path == old_path => Some((id, image.clone())),
+                _ => None,
+            })
+            .collect();
+        let block_updates: Vec<(uuid::Uuid, Vec<BlockComponent>)> = self
+            .doc
+            .blocks()
+            .filter_map(|definition| {
+                let mut changed = false;
+                let components: Vec<BlockComponent> = definition
+                    .components()
+                    .iter()
+                    .map(|component| {
+                        let mut component = component.clone();
+                        if let Geometry::Image(image) = &mut component.geometry {
+                            if image.path == old_path {
+                                image.path = new_path.clone();
+                                changed = true;
+                            }
+                        }
+                        component
+                    })
+                    .collect();
+                changed.then(|| (definition.persistent_id(), components))
+            })
+            .collect();
+        if entity_updates.is_empty() && block_updates.is_empty() {
+            self.status = "未找到匹配的图像参照".to_string();
+            return;
+        }
+        let mut updated = 0usize;
+        let result = self.doc.transact(|tx| {
+            for (id, mut image) in entity_updates {
+                image.path = new_path.clone();
+                tx.update_geometry(id, Geometry::Image(image))?;
+                updated += 1;
+            }
+            for (uuid, components) in block_updates {
+                tx.replace_block_definition(uuid, components)?;
+                updated += 1;
+            }
+            Ok(())
+        });
+        match result {
+            Ok(()) => {
+                self.status = format!("已重新定位图像参照（更新 {updated} 处）");
+                self.toast_message(ctx, format!("已重新定位图像参照（更新 {updated} 处）"));
+            }
+            Err(error) => {
+                self.status = format!("重新定位图像失败: {error}");
+                self.toast_message(ctx, format!("重新定位图像失败: {error}"));
+            }
+        }
+    }
+
+    fn rebind_xref(&mut self, ctx: &egui::Context, name: &str, path: &Path) {
+        let Some(record) = self
+            .doc
+            .xrefs()
+            .iter()
+            .find(|record| record.name.eq_ignore_ascii_case(name))
+            .cloned()
+        else {
+            return;
+        };
+        let components = match self.load_xref_components(path) {
+            Ok(components) => components,
+            Err(error) => {
+                self.status = format!("绑定外部参照失败: {error}");
+                self.toast_message(ctx, format!("绑定外部参照失败: {error}"));
+                return;
+            }
+        };
+        let path_string = path.to_string_lossy().to_string();
+        let updated = XrefRecord {
+            name: record.name.clone(),
+            path: path_string,
+            block: record.block,
+        };
+        let result = self.doc.transact(|tx| {
+            tx.replace_block_definition(record.block, components)?;
+            tx.save_xref_record(updated.clone())?;
+            Ok(())
+        });
+        match result {
+            Ok(()) => {
+                self.status = format!("已重新绑定外部参照「{}」", record.name);
+                self.toast_message(ctx, format!("已重新绑定外部参照「{}」", record.name));
+            }
+            Err(error) => {
+                self.status = format!("绑定外部参照失败: {error}");
+                self.toast_message(ctx, format!("绑定外部参照失败: {error}"));
+            }
+        }
+    }
+
     fn detach_xref(&mut self, name: &str) {
         let Some(record) = self
             .doc

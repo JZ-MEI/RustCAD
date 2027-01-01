@@ -1583,7 +1583,7 @@ impl CadApp {
                                                 (
                                                     Icon::Xref,
                                                     "外部参照",
-                                                    "XREF 外部参照管理 (XR)",
+                                                    "XREF 外部参照与图像路径管理 (XR)",
                                                     Act::OpenXrefs,
                                                 ),
                                                 (
@@ -8348,19 +8348,27 @@ impl CadApp {
             }
         }
 
-        // ---------- 外部参照管理 ----------
+        // ---------- 外部参照与图像路径管理 ----------
         if self.xref_dialog {
             let xrefs = self.doc.xrefs().to_vec();
+            let images = self.image_path_summary();
+            let missing_images = images
+                .iter()
+                .filter(|(path, _)| !std::path::Path::new(path).is_file())
+                .count();
             let mut close = false;
             let mut attach = false;
             let mut reload: Option<String> = None;
+            let mut rebind: Option<String> = None;
             let mut detach: Option<String> = None;
-            egui::Window::new("外部参照")
+            let mut rebind_image: Option<String> = None;
+            egui::Window::new("外部参照与图像路径")
                 .collapsible(false)
                 .resizable(false)
                 .anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0])
                 .show(ctx, |ui| {
-                    ui.set_min_width(480.0);
+                    ui.set_min_width(540.0);
+                    ui.label(egui::RichText::new("外部参照").strong());
                     egui::ScrollArea::vertical()
                         .max_height(240.0)
                         .show(ui, |ui| {
@@ -8372,21 +8380,36 @@ impl CadApp {
                                 );
                             }
                             for record in &xrefs {
-                                let exists = std::path::Path::new(&record.path).exists();
+                                let path = std::path::Path::new(&record.path);
+                                let exists = path.is_file();
+                                let ext = path
+                                    .extension()
+                                    .and_then(|value| value.to_str())
+                                    .unwrap_or("")
+                                    .to_ascii_lowercase();
+                                let supported = ext == "dxf" || ext == "rcad";
+                                let status = if !exists {
+                                    "文件缺失"
+                                } else if !supported {
+                                    "格式不支持"
+                                } else {
+                                    "正常"
+                                };
                                 ui.horizontal(|ui| {
-                                    ui.label(format!(
-                                        "{}  [{}]",
-                                        record.name,
-                                        if exists { "正常" } else { "文件缺失" }
-                                    ));
+                                    ui.label(format!("{}  [{}]", record.name, status));
                                     ui.label(
                                         egui::RichText::new(&record.path)
                                             .size(10.0)
                                             .color(crate::settings::text_dim()),
                                     );
-                                    if ui.add_enabled(exists, egui::Button::new("重载")).clicked()
+                                    if ui
+                                        .add_enabled(exists && supported, egui::Button::new("重载"))
+                                        .clicked()
                                     {
                                         reload = Some(record.name.clone());
+                                    }
+                                    if ui.button("重新绑定…").clicked() {
+                                        rebind = Some(record.name.clone());
                                     }
                                     if ui.button("分离").clicked() {
                                         detach = Some(record.name.clone());
@@ -8394,11 +8417,50 @@ impl CadApp {
                                 });
                             }
                         });
-                    ui.separator();
                     ui.horizontal(|ui| {
                         if ui.button("附着外部参照…").clicked() {
                             attach = true;
                         }
+                    });
+                    ui.separator();
+                    ui.horizontal(|ui| {
+                        ui.label(egui::RichText::new("图像参照").strong());
+                        if missing_images > 0 {
+                            ui.label(
+                                egui::RichText::new(format!("缺失 {missing_images} 个"))
+                                    .size(11.0)
+                                    .color(crate::settings::warn_color()),
+                            );
+                        }
+                    });
+                    egui::ScrollArea::vertical()
+                        .max_height(180.0)
+                        .show(ui, |ui| {
+                            if images.is_empty() {
+                                ui.label(
+                                    egui::RichText::new("暂无图像参照")
+                                        .size(11.0)
+                                        .color(crate::settings::text_dim()),
+                                );
+                            }
+                            for (path, count) in &images {
+                                let exists = std::path::Path::new(path).is_file();
+                                ui.horizontal(|ui| {
+                                    let status = if exists { "正常" } else { "文件缺失" };
+                                    ui.label(format!("[{status}] ×{count}"));
+                                    ui.label(
+                                        egui::RichText::new(path)
+                                            .size(10.0)
+                                            .color(crate::settings::text_dim()),
+                                    );
+                                    if ui.button("重新定位…").clicked() {
+                                        rebind_image = Some(path.clone());
+                                    }
+                                });
+                            }
+                        });
+                    ui.separator();
+                    ui.horizontal(|ui| {
                         if ui.button("关闭").clicked() {
                             close = true;
                         }
@@ -8414,6 +8476,25 @@ impl CadApp {
             }
             if let Some(name) = reload {
                 self.reload_xref(ctx, &name);
+            }
+            if let Some(name) = rebind {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter("CAD 图纸 (.rcad/.dxf)", &["rcad", "dxf"])
+                    .pick_file()
+                {
+                    self.rebind_xref(ctx, &name, &path);
+                }
+            }
+            if let Some(old_path) = rebind_image {
+                if let Some(path) = rfd::FileDialog::new()
+                    .add_filter(
+                        "图像 (.png/.jpg/.jpeg/.bmp/.gif/.webp/.pdf)",
+                        &["png", "jpg", "jpeg", "bmp", "gif", "webp", "pdf"],
+                    )
+                    .pick_file()
+                {
+                    self.rebind_image_path(ctx, &old_path, &path);
+                }
             }
             if let Some(name) = detach {
                 self.detach_xref(&name);
