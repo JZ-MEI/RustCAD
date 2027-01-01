@@ -11,7 +11,7 @@
 use eframe::egui;
 use serde_json::{Value, json};
 use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, SyncSender, channel};
@@ -311,7 +311,19 @@ fn write_json_response(stream: &mut TcpStream, status: u16, value: &Value) -> st
     response.push_str("\r\n");
     response.push_str(&body);
     stream.write_all(response.as_bytes())?;
-    stream.flush()
+    stream.flush()?;
+    // 半关闭写方向并排空对端尚未读取的请求数据，避免带未读数据关闭套接字时
+    // 在 macOS/BSD 上触发 RST 导致客户端丢弃已写出的响应。
+    let _ = stream.shutdown(Shutdown::Write);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(200)));
+    let mut sink = [0u8; 2048];
+    for _ in 0..32 {
+        match stream.read(&mut sink) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+    }
+    Ok(())
 }
 
 fn find_subslice(haystack: &[u8], needle: &[u8]) -> Option<usize> {
